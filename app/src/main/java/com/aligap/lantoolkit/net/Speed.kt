@@ -5,6 +5,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -86,55 +87,118 @@ object LanSpeed {
     }
 }
 
-/** Internet speed test against Cloudflare's public speed endpoints (or a custom file URL). */
+/** Internet speed test against Cloudflare's public speed endpoints (or any server with the same /__down and /__up API). */
 object NetSpeed {
-    data class Result(val pingMs: Double, val jitterMs: Double, val downMbps: Double, val upMbps: Double)
+    private val conns = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<HttpURLConnection, Boolean>())
+    @Volatile private var stopFlag = false
 
-    suspend fun latency(base: String): Pair<Double, Double> = withContext(Dispatchers.IO) {
-        val samples = (0 until 8).mapNotNull {
+    private fun open(url: String): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).also {
+        it.useCaches = false; it.connectTimeout = 6000; it.readTimeout = 8000; conns += it
+        if (stopFlag) { it.disconnect(); throw java.io.IOException("Stopped") }
+    }
+    private fun done(c: HttpURLConnection) { conns -= c; runCatching { c.disconnect() } }
+
+    /** Aborts every open request immediately (blocking reads/writes throw). */
+    fun abort() { stopFlag = true; conns.toList().forEach { runCatching { it.disconnect() } }; conns.clear() }
+    fun reset() { stopFlag = false }
+
+    suspend fun latency(base: String, onSample: (Double) -> Unit = {}): Pair<Double, Double> = withContext(Dispatchers.IO) {
+        val samples = ArrayList<Double>()
+        repeat(9) { i ->
+            if (stopFlag || !isActive) return@repeat
             runCatching {
-                val t0 = System.nanoTime()
-                val c = URL("$base/__down?bytes=0").openConnection() as HttpURLConnection
-                c.connectTimeout = 5000; c.readTimeout = 5000; c.useCaches = false
-                c.inputStream.use { it.readBytes() }; ((System.nanoTime() - t0) / 1e6)
-            }.getOrNull()
-        }.drop(1)
+                val t0 = System.nanoTime(); val c = open("$base/__down?bytes=0")
+                try { c.inputStream.use { it.readBytes() } } finally { done(c) }
+                (System.nanoTime() - t0) / 1e6
+            }.getOrNull()?.let { if (i > 0) { samples += it; onSample(it) } }
+        }
         if (samples.isEmpty()) error("Server unreachable")
-        val avg = samples.average()
-        avg to samples.zipWithNext { a, b -> kotlin.math.abs(a - b) }.average().let { if (it.isNaN()) 0.0 else it }
+        samples.average() to samples.zipWithNext { a, b -> kotlin.math.abs(a - b) }.average().let { if (it.isNaN()) 0.0 else it }
     }
 
-    suspend fun download(url: String, seconds: Int, streams: Int, onTick: (Double) -> Unit): Double = measure(seconds, streams, onTick) { total, deadline ->
-        while (System.nanoTime() < deadline) {
-            val c = URL(url).openConnection() as HttpURLConnection
-            c.connectTimeout = 6000; c.readTimeout = 8000; c.useCaches = false
-            c.inputStream.use { ins -> val b = ByteArray(64 * 1024); while (System.nanoTime() < deadline) { val r = ins.read(b); if (r < 0) break; total.addAndGet(r.toLong()) } }
-            c.disconnect()
+    suspend fun download(base: String, seconds: Int, streams: Int, onTick: (Double) -> Unit): Double = measure(seconds, streams, onTick) { total, ok ->
+        while (ok()) {
+            val c = open("$base/__down?bytes=25000000")
+            try { c.inputStream.use { ins -> val b = ByteArray(64 * 1024); while (ok()) { val r = ins.read(b); if (r < 0) break; total.addAndGet(r.toLong()) } } }
+            finally { done(c) }
         }
     }
 
-    suspend fun upload(url: String, seconds: Int, streams: Int, onTick: (Double) -> Unit): Double = measure(seconds, streams, onTick) { total, deadline ->
+    suspend fun upload(base: String, seconds: Int, streams: Int, onTick: (Double) -> Unit): Double = measure(seconds, streams, onTick) { total, ok ->
         val chunk = ByteArray(64 * 1024) { (it * 31).toByte() }
-        while (System.nanoTime() < deadline) {
-            val c = URL(url).openConnection() as HttpURLConnection
-            c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 6000; c.readTimeout = 10000
-            c.setFixedLengthStreamingMode(8 * 1024 * 1024)
-            c.setRequestProperty("Content-Type", "application/octet-stream")
-            runCatching {
-                c.outputStream.use { o -> var sent = 0; while (sent < 8 * 1024 * 1024) { o.write(chunk); sent += chunk.size; total.addAndGet(chunk.size.toLong()); if (System.nanoTime() > deadline) break } }
+        val size = 2 * 1024 * 1024
+        while (ok()) {
+            val c = open("$base/__up")
+            try {
+                c.requestMethod = "POST"; c.doOutput = true; c.setFixedLengthStreamingMode(size)
+                c.setRequestProperty("Content-Type", "application/octet-stream")
+                c.outputStream.use { o -> var sent = 0; while (sent < size) { o.write(chunk); sent += chunk.size; total.addAndGet(chunk.size.toLong()) } }
                 c.responseCode
-            }
-            c.disconnect()
+            } finally { done(c) }
         }
     }
 
-    private suspend fun measure(seconds: Int, streams: Int, onTick: (Double) -> Unit, work: (AtomicLong, Long) -> Unit): Double = coroutineScope {
+    /** Runs [streams] workers until the deadline; returns Mbps. Throws only if no bytes moved at all. */
+    private suspend fun measure(seconds: Int, streams: Int, onTick: (Double) -> Unit, work: (AtomicLong, () -> Boolean) -> Unit): Double = coroutineScope {
         val total = AtomicLong(); val start = System.nanoTime(); val deadline = start + seconds * 1_000_000_000L
-        val ticker = async(Dispatchers.Default) {
-            while (isActive && System.nanoTime() < deadline) { kotlinx.coroutines.delay(300); onTick(total.get() * 8 / ((System.nanoTime() - start) / 1e9) / 1e6) }
+        val errors = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+        fun mbps() = total.get() * 8 / ((System.nanoTime() - start) / 1e9).coerceAtLeast(0.001) / 1e6
+        val ticker = launch(Dispatchers.Default) { while (isActive) { kotlinx.coroutines.delay(250); onTick(mbps()) } }
+        val workers = (0 until streams.coerceIn(1, 16)).map { async(Dispatchers.IO) {
+            val ok = { isActive && !stopFlag && System.nanoTime() < deadline }
+            // a broken stream is retried until the deadline so one hiccup doesn't end the phase
+            while (ok()) { try { work(total, ok) } catch (e: Throwable) { errors += e; if (ok()) Thread.sleep(200) } }
+        } }
+        try { workers.awaitAll() } finally { ticker.cancel() }
+        if (total.get() == 0L && !stopFlag) throw errors.firstOrNull() ?: java.io.IOException("No data transferred")
+        mbps()
+    }
+}
+
+/** Speed test state that outlives the screen. One run at a time; Stop ends everything at once. */
+object SpeedRunner {
+    val running = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val phase = kotlinx.coroutines.flow.MutableStateFlow("")
+    val live = kotlinx.coroutines.flow.MutableStateFlow(0.0)
+    val ping = kotlinx.coroutines.flow.MutableStateFlow<Pair<Double, Double>?>(null)
+    val down = kotlinx.coroutines.flow.MutableStateFlow<Double?>(null)
+    val up = kotlinx.coroutines.flow.MutableStateFlow<Double?>(null)
+    val error = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private var job: kotlinx.coroutines.Job? = null
+    private val runId = java.util.concurrent.atomic.AtomicInteger()
+
+    fun start(base: String, streams: Int, seconds: Int = 10) {
+        stop()
+        val id = runId.incrementAndGet()
+        NetSpeed.reset()
+        ping.value = null; down.value = null; up.value = null; error.value = null; live.value = 0.0
+        running.value = true
+        val b = base.trim().trimEnd('/')
+        job = scope.launch {
+            val errs = ArrayList<String>()
+            fun cur() = runId.get() == id
+            try {
+                phase.value = "Ping"
+                runCatching { NetSpeed.latency(b) }.onSuccess { if (cur()) ping.value = it }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; errs += "Ping: ${it.message}" }
+                if (!cur()) return@launch
+                phase.value = "Download"; live.value = 0.0
+                runCatching { NetSpeed.download(b, seconds, streams) { if (cur()) { live.value = it; down.value = it } } }
+                    .onSuccess { if (cur()) { down.value = it; live.value = it } }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; errs += "Download: ${it.message}" }
+                if (!cur()) return@launch
+                phase.value = "Upload"; live.value = 0.0
+                runCatching { NetSpeed.upload(b, seconds, streams) { if (cur()) { live.value = it; up.value = it } } }
+                    .onSuccess { if (cur()) { up.value = it; live.value = it } }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; errs += "Upload: ${it.message}" }
+            } finally {
+                if (cur()) { phase.value = ""; running.value = false; if (errs.isNotEmpty()) error.value = errs.joinToString("\n") }
+            }
         }
-        (0 until streams).map { async(Dispatchers.IO) { runCatching { work(total, deadline) } } }.awaitAll()
-        ticker.cancel()
-        total.get() * 8 / ((System.nanoTime() - start) / 1e9) / 1e6
+    }
+
+    fun stop() {
+        runId.incrementAndGet()
+        NetSpeed.abort()
+        job?.cancel(); job = null
+        phase.value = ""; running.value = false
     }
 }

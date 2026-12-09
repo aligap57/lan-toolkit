@@ -190,38 +190,30 @@ fun Gauge(mbps: Double, label: String) {
 @Composable
 fun NetSpeedScreen(@Suppress("UNUSED_PARAMETER") args: ToolArgs) {
     val nav = LocalNav.current
-    val t = rememberTask()
     var base by remember { mutableStateOf("https://speed.cloudflare.com") }
-    var live by remember { mutableStateOf(0.0) }
-    var phase by remember { mutableStateOf("") }
-    var ping by remember { mutableStateOf<Pair<Double, Double>?>(null) }
-    var down by remember { mutableStateOf<Double?>(null) }
-    var up by remember { mutableStateOf<Double?>(null) }
     var streams by remember { mutableStateOf("4") }
+    val running by SpeedRunner.running.collectAsState()
+    val phase by SpeedRunner.phase.collectAsState()
+    val live by SpeedRunner.live.collectAsState()
+    val ping by SpeedRunner.ping.collectAsState()
+    val down by SpeedRunner.down.collectAsState()
+    val up by SpeedRunner.up.collectAsState()
+    val err by SpeedRunner.error.collectAsState()
     ToolScaffold(stringResource(R.string.t_netspeed), nav::back) {
         Field(base, { base = it }, stringResource(R.string.netspeed_server))
         Field(streams, { streams = it }, stringResource(R.string.streams), number = true)
         Note(stringResource(R.string.netspeed_note))
         ButtonRow {
-            if (!t.running) MetalButton(stringResource(R.string.start), {
-                ping = null; down = null; up = null
-                t.run {
-                    val b = base.trim().trimEnd('/')
-                    phase = "Ping"; ping = NetSpeed.latency(b)
-                    val n = streams.toIntOrNull() ?: 4
-                    phase = "Download"; down = NetSpeed.download("$b/__down?bytes=50000000", 10, n) { live = it }; live = down!!
-                    phase = "Upload"; up = NetSpeed.upload("$b/__up", 10, n) { live = it }; live = up!!
-                    phase = ""
-                }
-            }, icon = Icons.Filled.Speed) else MetalButton(stringResource(R.string.stop), { t.cancel() }, danger = true)
+            if (!running) MetalButton(stringResource(R.string.start), { SpeedRunner.start(base, streams.toIntOrNull() ?: 4) }, icon = Icons.Filled.Speed)
+            else MetalButton(stringResource(R.string.stop), { SpeedRunner.stop() }, icon = Icons.Filled.Stop, danger = true)
         }
-        if (t.running) Progress(null)
-        ErrorText(t.error)
+        if (running) Progress(null)
+        ErrorText(err)
         Gauge(live, phase.ifBlank { stringResource(R.string.result) })
         MetalCard(Modifier.fillMaxWidth()) {
-            KeyValue("Ping", ping?.let { "%.0f ms  (jitter %.1f ms)".format(it.first, it.second) })
-            KeyValue(stringResource(R.string.download), down?.let { "%.1f Mbps".format(it) })
-            KeyValue(stringResource(R.string.upload), up?.let { "%.1f Mbps".format(it) })
+            KeyValue("Ping", ping?.let { "%.0f ms  (jitter %.1f ms)".format(it.first, it.second) } ?: if (phase == "Ping") "…" else null)
+            KeyValue(stringResource(R.string.download), down?.let { "%.1f Mbps".format(it) + if (phase == "Download") " …" else "" })
+            KeyValue(stringResource(R.string.upload), up?.let { "%.1f Mbps".format(it) + if (phase == "Upload") " …" else "" })
         }
     }
 }

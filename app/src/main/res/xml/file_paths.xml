@@ -2,4 +2,6 @@
 <paths>
     <cache-path name="cache" path="." />
     <external-files-path name="ext" path="." />
+    <external-path name="storage" path="." />
+    <root-path name="root" path="." />
 </paths>

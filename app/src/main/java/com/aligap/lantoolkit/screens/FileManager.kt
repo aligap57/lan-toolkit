@@ -1,0 +1,954 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+
+package com.aligap.lantoolkit.screens
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.*
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import com.aligap.lantoolkit.R
+import com.aligap.lantoolkit.data.*
+import com.aligap.lantoolkit.net.*
+import com.aligap.lantoolkit.ui.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+// ---------------------------------------------------------------- model
+
+enum class FmSort(val label: Int) { NAME(R.string.fm_sort_name), SIZE(R.string.fm_sort_size), DATE(R.string.fm_sort_date), TYPE(R.string.fm_sort_type) }
+
+data class Clip(val spec: ConnSpec, val items: List<RFile>, val move: Boolean, val from: String, val label: String)
+
+/** Survives leaving the screen so you can copy, go elsewhere, come back and paste. */
+object FmClipboard { var clip by mutableStateOf<Clip?>(null) }
+
+private val TEXT_EXT = setOf("txt", "md", "log", "json", "xml", "kt", "kts", "java", "py", "sh", "bat", "ps1", "conf", "cfg", "ini", "csv", "tsv", "html", "htm", "css",
+    "js", "ts", "yaml", "yml", "properties", "gradle", "c", "h", "cpp", "hpp", "cs", "go", "rs", "php", "rb", "sql", "toml", "srt", "vtt", "m3u", "m3u8", "nfo", "env", "gitignore")
+fun isTextFile(name: String) = name.substringAfterLast('.', "").lowercase() in TEXT_EXT || mimeOf(name).startsWith("text/")
+fun isImage(name: String) = mimeOf(name).startsWith("image/")
+fun isMedia(name: String) = mimeOf(name).let { it.startsWith("video/") || it.startsWith("audio/") } || name.lowercase().endsWith(".mkv")
+
+class PaneState(private val ctx: Context, private val scope: CoroutineScope, val isLocal: Boolean) {
+    var spec by mutableStateOf<ConnSpec?>(null)
+    var fs by mutableStateOf<RemoteFs?>(null)
+    var path by mutableStateOf("")
+    var files by mutableStateOf<List<RFile>>(emptyList())
+    var loading by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+    var status by mutableStateOf<String?>(null)
+    var selection by mutableStateOf<Set<String>>(emptySet())
+    var sort by mutableStateOf(runCatching { FmSort.valueOf(Prefs.get(ctx, "fm_sort", "NAME")) }.getOrDefault(FmSort.NAME))
+    var asc by mutableStateOf(Prefs.bool(ctx, "fm_asc", true))
+    var grid by mutableStateOf(Prefs.bool(ctx, "fm_grid", false))
+    var showHidden by mutableStateOf(Prefs.bool(ctx, "fm_hidden", false))
+    var filter by mutableStateOf("")
+    var filtering by mutableStateOf(false)
+    var results by mutableStateOf<List<RFile>?>(null)
+    var searching by mutableStateOf(false)
+    private var searchJob: Job? = null
+    val mutex = Mutex()
+    // connect form (remote pane)
+    var proto by mutableStateOf("SMB"); var host by mutableStateOf(""); var port by mutableStateOf(""); var share by mutableStateOf("")
+    var user by mutableStateOf(""); var pass by mutableStateOf(""); var domain by mutableStateOf(""); var tls by mutableStateOf(false); var save by mutableStateOf(true)
+
+    val label: String get() = if (isLocal) ctx.getString(R.string.fm_phone) else spec?.label ?: ctx.getString(R.string.fm_remote)
+    val selectedFiles: List<RFile> get() = (results ?: files).filter { it.path in selection }
+
+    fun savePrefs() { Prefs.put(ctx, "fm_sort", sort.name); Prefs.putBool(ctx, "fm_asc", asc); Prefs.putBool(ctx, "fm_grid", grid); Prefs.putBool(ctx, "fm_hidden", showHidden) }
+
+    fun visible(): List<RFile> {
+        var l = results ?: files
+        if (!showHidden) l = l.filter { !it.hidden }
+        if (filter.isNotBlank()) l = l.filter { it.name.contains(filter.trim(), true) }
+        val c: Comparator<RFile> = when (sort) {
+            FmSort.NAME -> compareBy { it.name.lowercase() }
+            FmSort.SIZE -> compareBy<RFile> { it.size }.thenBy { it.name.lowercase() }
+            FmSort.DATE -> compareBy<RFile> { it.modified }.thenBy { it.name.lowercase() }
+            FmSort.TYPE -> compareBy<RFile> { it.ext }.thenBy { it.name.lowercase() }
+        }
+        return l.sortedWith(compareBy<RFile> { !it.dir }.then(if (asc) c else c.reversed()))
+    }
+
+    /** Runs [block] on IO with this pane's connection (serialised: FTP/SFTP clients aren't thread-safe). */
+    fun io(msg: String? = null, block: suspend (RemoteFs) -> Unit) {
+        val f = fs ?: return
+        scope.launch {
+            loading = true; error = null; if (msg != null) status = msg
+            try { mutex.withLock { withContext(Dispatchers.IO) { block(f) } } }
+            catch (e: CancellationException) { throw e }
+            catch (e: Throwable) { error = (e.message ?: e.javaClass.simpleName).take(300) }
+            finally { loading = false; if (msg != null && status == msg) status = null }
+        }
+    }
+
+    fun connect(s: ConnSpec, startPath: String? = null) {
+        scope.launch {
+            loading = true; error = null
+            try {
+                val (f, list, p) = withContext(Dispatchers.IO) {
+                    val f = s.connect(ctx)
+                    try {
+                        val sp = startPath?.takeIf { st -> runCatching { f.list(st) }.isSuccess }
+                        val p = sp ?: f.root
+                        Triple(f, f.list(p), p)
+                    } catch (e: Throwable) { runCatching { f.close() }; throw e }
+                }
+                val old = fs; if (old != null) Thread { runCatching { old.close() } }.start()
+                fs = f; spec = s; path = p; files = list; selection = emptySet(); results = null; filter = ""
+                if (!isLocal && save) FmStore.saveServer(ctx, s)
+            } catch (e: CancellationException) { throw e } catch (e: Throwable) { error = (e.message ?: e.javaClass.simpleName).take(300) }
+            finally { loading = false }
+        }
+    }
+
+    fun open(p: String) = io { f -> val l = f.list(p); withContext(Dispatchers.Main) { files = l; path = p; selection = emptySet(); results = null; filter = ""; filtering = false } }
+    fun refresh() { if (fs != null && results == null) io { f -> val l = f.list(path); withContext(Dispatchers.Main) { files = l; selection = selection.filter { s -> l.any { it.path == s } }.toSet() } } }
+    fun up(): Boolean { val p = fs?.parent(path) ?: return false; open(p); return true }
+    fun disconnect() { val old = fs; fs = null; spec = null; files = emptyList(); selection = emptySet(); results = null; if (old != null) Thread { runCatching { old.close() } }.start() }
+    fun close() { val old = fs; if (old != null) Thread { runCatching { old.close() } }.start() }
+
+    fun search(q: String) {
+        val s = spec ?: return; val root = path
+        searchJob?.cancel(); results = emptyList(); searching = true
+        searchJob = scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val f2 = s.connect(ctx)
+                    val found = ArrayList<RFile>(); var last = 0L
+                    try { FsOps.search(f2, root, q, { !searching }) { found += it; if (System.currentTimeMillis() - last > 300) { last = System.currentTimeMillis(); results = found.toList() } } }
+                    finally { if (!isLocal) runCatching { f2.close() } }
+                    results = found.toList()
+                }
+            } catch (e: CancellationException) { throw e } catch (e: Throwable) { error = e.message } finally { searching = false }
+        }
+    }
+    fun stopSearch() { searching = false; searchJob?.cancel(); results = null }
+
+    fun crumbs(): List<Pair<String, String>> {
+        val f = fs ?: return emptyList()
+        val out = ArrayList<Pair<String, String>>(); var p: String? = path; var n = 0
+        while (p != null && n++ < 40) {
+            val parent = f.parent(p)
+            val name = if (parent == null) (if (isLocal) ctx.getString(R.string.fm_internal) else f.title)
+                else java.net.URLDecoder.decode(p.trimEnd('/').substringAfterLast('/').replace("+", "%2B"), "UTF-8")
+            out += name to p; p = parent
+        }
+        return out.reversed()
+    }
+}
+
+sealed interface FmDialog {
+    data class Rename(val p: PaneState, val f: RFile) : FmDialog
+    data class Delete(val p: PaneState, val files: List<RFile>) : FmDialog
+    data class NewFolder(val p: PaneState) : FmDialog
+    data class NewFile(val p: PaneState) : FmDialog
+    data class Props(val p: PaneState, val f: RFile) : FmDialog
+    data class Pattern(val p: PaneState) : FmDialog
+    data class Conflicts(val p: PaneState, val clip: Clip, val count: Int) : FmDialog
+    data class Zip(val p: PaneState, val files: List<RFile>) : FmDialog
+    data class Extract(val p: PaneState, val f: RFile) : FmDialog
+    data class Sort(val p: PaneState) : FmDialog
+    data object Storage : FmDialog
+    data object Recent : FmDialog
+    data object Favorites : FmDialog
+}
+
+class FmController(val ctx: Context, val scope: CoroutineScope) {
+    val local = PaneState(ctx.applicationContext, scope, true)
+    val remote = PaneState(ctx.applicationContext, scope, false)
+    var sheet by mutableStateOf<Pair<PaneState, RFile>?>(null)
+    var dialog by mutableStateOf<FmDialog?>(null)
+    var viewer by mutableStateOf<Viewer?>(null)
+    var goto by mutableStateOf<Int?>(null)
+    fun other(p: PaneState) = if (p === local) remote else local
+    private fun s(id: Int, vararg a: Any) = ctx.getString(id, *a)
+
+    fun toClipboard(p: PaneState, files: List<RFile>, move: Boolean) {
+        val sp = p.spec ?: return; if (files.isEmpty()) return
+        FmClipboard.clip = Clip(sp, files, move, p.path, p.label); p.selection = emptySet()
+        toast(ctx, s(if (move) R.string.fm_cut_n else R.string.fm_copied_n, files.size))
+    }
+
+    fun paste(target: PaneState, c: Clip? = FmClipboard.clip) {
+        c ?: return
+        val dst = target.spec ?: return toast(ctx, s(R.string.fm_connect_first))
+        if (c.spec == dst && c.items.any { it.dir && (target.path.trimEnd('/') + "/").startsWith(it.path.trimEnd('/') + "/") })
+            return toast(ctx, s(R.string.fm_into_itself))
+        val names = target.files.map { it.name }.toSet()
+        val n = c.items.count { it.name in names }
+        if (n == 0) start(target, c, Conflict.RENAME) else dialog = FmDialog.Conflicts(target, c, n)
+    }
+
+    fun start(target: PaneState, c: Clip, policy: Conflict) {
+        Transfers.enqueue(ctx, c.move, c.spec, c.items, target.spec!!, target.path, policy)
+        if (c.move && FmClipboard.clip == c) FmClipboard.clip = null
+        target.selection = emptySet()
+        toast(ctx, s(R.string.fm_transfer_started))
+    }
+
+    fun sendToOther(p: PaneState, files: List<RFile>) {
+        val o = other(p); val sp = p.spec ?: return
+        if (o.fs == null) { goto = if (o === local) 0 else 1; return toast(ctx, s(R.string.fm_connect_first)) }
+        p.selection = emptySet()
+        paste(o, Clip(sp, files, false, p.path, p.label))
+    }
+
+    fun uriFor(file: File): Uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file)
+
+    fun openWith(file: File) = runCatching {
+        ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(uriFor(file), mimeOf(file.name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), file.name)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.onFailure { toast(ctx, it.message ?: "No app") }
+
+    fun shareFiles(files: List<File>) = runCatching {
+        val uris = ArrayList(files.map { uriFor(it) })
+        val i = if (uris.size == 1) Intent(Intent.ACTION_SEND).setType(mimeOf(files[0].name)).putExtra(Intent.EXTRA_STREAM, uris[0])
+            else Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*").putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+        ctx.startActivity(Intent.createChooser(i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.onFailure { toast(ctx, it.message ?: "Share failed") }
+
+    /** Downloads remote files into the cache, then calls [then] on the main thread. */
+    fun fetch(p: PaneState, files: List<RFile>, then: (List<File>) -> Unit) = p.io(s(R.string.downloading, files.joinToString { it.name }.take(60))) { fs ->
+        val dir = File(ctx.cacheDir, "open").apply { mkdirs() }
+        val out = files.filter { !it.dir }.map { f -> File(dir, f.name).also { o -> o.outputStream().use { os -> fs.open(f).use { it.copyTo(os, 256 * 1024) } } } }
+        withContext(Dispatchers.Main) { then(out) }
+    }
+
+    fun share(p: PaneState, files: List<RFile>) {
+        val f = files.filter { !it.dir }; if (f.isEmpty()) return
+        if (p.isLocal) shareFiles(f.map { File(it.path) }) else fetch(p, f) { shareFiles(it) }
+    }
+
+    fun openFile(p: PaneState, f: RFile, forceWith: Boolean = false) {
+        if (f.dir) { p.results = null; p.open(f.path); return }
+        val fs = p.fs ?: return
+        if (p.isLocal) {
+            val file = File(f.path)
+            when {
+                forceWith -> openWith(file)
+                isImage(f.name) -> { val imgs = p.visible().filter { !it.dir && isImage(it.name) }; viewer = Viewer.Images(imgs.map { File(it.path) }, imgs.indexOfFirst { it.path == f.path }.coerceAtLeast(0)) }
+                isMedia(f.name) -> viewer = Viewer.Media(Uri.fromFile(file).toString(), f.name)
+                isTextFile(f.name) -> viewer = Viewer.Text(file, f.name, null)
+                Archive.isArchive(f.name) -> dialog = FmDialog.Extract(p, f)
+                else -> openWith(file)
+            }
+        } else {
+            val url = fs.streamUrl(f)
+            if (!forceWith && isMedia(f.name) && url != null) { viewer = Viewer.Media(url, f.name); return }
+            fetch(p, listOf(f)) { out -> val file = out.firstOrNull() ?: return@fetch
+                when {
+                    forceWith -> openWith(file)
+                    isImage(f.name) -> viewer = Viewer.Images(listOf(file), 0)
+                    isMedia(f.name) -> viewer = Viewer.Media(Uri.fromFile(file).toString(), f.name)
+                    isTextFile(f.name) -> viewer = Viewer.Text(file, f.name) { saved -> val dir = p.path
+                        p.io(s(R.string.uploading, f.name)) { it.upload(dir, f.name, saved.inputStream(), saved.length()); p.refresh() } }
+                    else -> openWith(file)
+                }
+            }
+        }
+    }
+
+    fun favorite(p: PaneState, path: String, name: String) {
+        val sp = p.spec ?: return
+        FmStore.addBookmark(ctx, Bookmark(name, sp, path)); toast(ctx, s(R.string.fm_added_fav))
+    }
+
+    fun openBookmark(b: Bookmark) {
+        dialog = null
+        if (b.spec.isLocal) { local.open(b.path); goto = 0 } else { remote.connect(b.spec, b.path); goto = 1 }
+    }
+}
+
+// ---------------------------------------------------------------- screen
+
+@Composable
+fun FileManagerScreen(args: ToolArgs, proto: String? = null) {
+    val nav = LocalNav.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val c = remember { FmController(ctx, scope) }
+    val local = c.local; val remote = c.remote
+    LaunchedEffect(Unit) {
+        local.connect(ConnSpec.local(ctx))
+        if (proto != null) { remote.proto = proto }
+        args.host?.takeIf { it.isNotBlank() }?.let { remote.host = it }
+    }
+    DisposableEffect(Unit) { onDispose { local.close(); remote.close() } }
+    val fin by Transfers.finished.collectAsState()
+    LaunchedEffect(fin) { if (fin > 0) { local.refresh(); remote.refresh() } }
+
+    val pager = rememberPagerState(if (proto != null) 1 else 0) { 2 }
+    val wide = LocalConfiguration.current.screenWidthDp >= 700
+    var activeWide by remember { mutableIntStateOf(if (proto != null) 1 else 0) }
+    val activeIdx = if (wide) activeWide else pager.currentPage
+    val active = if (activeIdx == 0) local else remote
+    LaunchedEffect(c.goto) { c.goto?.let { if (wide) activeWide = it else pager.animateScrollToPage(it); c.goto = null } }
+
+    BackHandler {
+        when {
+            active.selection.isNotEmpty() -> active.selection = emptySet()
+            active.results != null || active.filtering -> { active.stopSearch(); active.filter = ""; active.filtering = false }
+            active.up() -> {}
+            !wide && pager.currentPage == 1 && remote.fs == null -> scope.launch { pager.animateScrollToPage(0) }
+            else -> nav.back()
+        }
+    }
+
+    val jobs by Transfers.jobs.collectAsState()
+    ToolScaffold(stringResource(R.string.t_filemanager), nav::back, scroll = false, actions = {
+        IconButton({ c.dialog = FmDialog.Favorites }) { Icon(Icons.Filled.Star, stringResource(R.string.fm_favorites)) }
+        IconButton({ nav.tool("transfers") }) {
+            BadgedBox(badge = { val n = jobs.count { it.progress.value.state == TState.RUNNING || it.progress.value.state == TState.QUEUED }; if (n > 0) Badge { Text("$n") } }) {
+                Icon(Icons.Filled.SwapVert, stringResource(R.string.fm_transfers))
+            }
+        }
+    }) {
+        if (!wide) PaneTabs(pager.currentPage + pager.currentPageOffsetFraction, local.label, remote.label) { scope.launch { pager.animateScrollToPage(it) } }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (wide) Row(Modifier.fillMaxSize()) {
+                listOf(local, remote).forEachIndexed { i, p ->
+                    Box(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 3.dp).clip(RoundedCornerShape(16.dp))
+                        .border(1.dp, if (activeWide == i) Mtf.Accent.copy(alpha = 0.7f) else Color(0xFF222428), RoundedCornerShape(16.dp))
+                        .pointerTap { activeWide = i }.padding(6.dp)) { Pane(c, p) }
+                }
+            } else HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, pageSpacing = 8.dp) { page ->
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    // "fold" transition: each pane hinges on the edge it shares with the other one
+                    val o = ((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
+                    cameraDistance = 14f * density
+                    transformOrigin = TransformOrigin(if (o > 0) 1f else 0f, 0.5f)
+                    rotationY = -62f * o
+                    val k = 1f - 0.12f * kotlin.math.abs(o)
+                    scaleX = k; scaleY = k; alpha = 1f - 0.45f * kotlin.math.abs(o)
+                }) { Pane(c, if (page == 0) local else remote) }
+            }
+        }
+        ClipboardBar(c, active)
+        TransferStrip(jobs) { nav.tool("transfers") }
+    }
+
+    c.sheet?.let { (p, f) -> FileSheet(c, p, f) }
+    c.dialog?.let { FmDialogs(c, it) }
+    c.viewer?.let { v -> ViewerHost(v, c) { c.viewer = null } }
+}
+
+private fun Modifier.pointerTap(onTap: () -> Unit) = this.then(Modifier.clickable(interactionSource = null, indication = null, onClick = onTap))
+
+@Composable
+private fun PaneTabs(pos: Float, left: String, right: String, onTab: (Int) -> Unit) {
+    val shape = RoundedCornerShape(50)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 8.dp).height(44.dp).clip(shape).background(CardBrush).metallicBorder(shape)) {
+        val w = maxWidth / 2
+        Box(Modifier.offset(x = w * pos.coerceIn(0f, 1f)).width(w).fillMaxHeight().padding(3.dp).clip(shape).background(BlueGlossBrush).metallicBorder(shape, 1.dp))
+        Row(Modifier.fillMaxSize()) {
+            listOf(Icons.Filled.PhoneAndroid to left, Icons.Filled.Dns to right).forEachIndexed { i, (ic, t) ->
+                val sel = (pos < 0.5f) == (i == 0)
+                Row(Modifier.weight(1f).fillMaxHeight().clickable { onTab(i) }, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    Icon(ic, null, Modifier.size(18.dp), tint = if (sel) Color.White else Mtf.Highlight); Gap(6.dp)
+                    Text(t, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, color = if (sel) Color.White else Mtf.Highlight)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClipboardBar(c: FmController, target: PaneState) {
+    val clip = FmClipboard.clip ?: return
+    MetalCard(Modifier.fillMaxWidth().padding(top = 6.dp), padding = 8.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(if (clip.move) Icons.Filled.ContentCut else Icons.Filled.ContentCopy, size = 32.dp); Gap(10.dp)
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(if (clip.move) R.string.fm_clip_move else R.string.fm_clip_copy, clip.items.size), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                Text(stringResource(R.string.fm_from, clip.label), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            TextButton({ FmClipboard.clip = null }) { Text(stringResource(R.string.cancel)) }
+            MetalButton(stringResource(R.string.fm_paste), { c.paste(target) }, icon = Icons.Filled.ContentPaste, enabled = target.fs != null)
+        }
+    }
+}
+
+@Composable
+private fun TransferStrip(jobs: List<TransferJob>, onClick: () -> Unit) {
+    val j = jobs.firstOrNull { it.progress.value.state == TState.RUNNING } ?: return
+    val p by j.progress.collectAsState()
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp).clickable(onClick = onClick)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(j.title, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(speedEta(p), style = MaterialTheme.typography.bodySmall, color = Mtf.Accent)
+        }
+        LinearProgressIndicator({ p.fraction }, Modifier.fillMaxWidth().padding(top = 3.dp).height(3.dp).clip(CircleShape), color = Mtf.Accent, trackColor = Color(0xFF1A1C20))
+    }
+}
+
+fun speedEta(p: TProgress) = "${fmtBytes(p.speed.toLong())}/s" + (p.etaSec?.let { " · " + fmtDuration(it) } ?: "")
+fun fmtDuration(s: Long) = if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+
+// ---------------------------------------------------------------- one pane
+
+@Composable
+private fun Pane(c: FmController, p: PaneState) {
+    if (p.isLocal) StorageBanner(c, p)
+    if (p.fs == null) { if (p.isLocal) { if (p.loading) Progress(null); ErrorText(p.error) } else ConnectForm(c, p); return }
+    val visible by remember(p) { derivedStateOf { p.visible() } }
+    val selMode = p.selection.isNotEmpty()
+    Column(Modifier.fillMaxSize()) {
+        if (selMode) SelectionBar(c, p, visible) else PaneToolbar(c, p)
+        if (p.filtering || p.results != null) SearchRow(p)
+        if (p.results == null) Breadcrumbs(p) else Text(stringResource(R.string.fm_results, visible.size) + if (p.searching) " …" else "",
+            style = MaterialTheme.typography.bodySmall, color = Mtf.Accent, modifier = Modifier.padding(vertical = 4.dp))
+        if (p.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = Mtf.Accent, trackColor = Color.Transparent) else Spacer(Modifier.height(2.dp))
+        p.status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        ErrorText(p.error)
+        Box(Modifier.weight(1f)) {
+            if (visible.isEmpty() && !p.loading) Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Icon(Icons.Filled.FolderOpen, null, Modifier.size(56.dp), tint = Color(0xFF2A2E35))
+                Text(stringResource(R.string.empty_folder), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            val click: (RFile) -> Unit = { f -> if (selMode) p.selection = p.selection.toggle(f.path) else c.openFile(p, f) }
+            val long: (RFile) -> Unit = { f -> p.selection = p.selection.toggle(f.path) }
+            if (p.grid) LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(visible, key = { it.path }) { f -> GridCell(p, f, f.path in p.selection, { click(f) }, { long(f) }) }
+            } else {
+                val ls = rememberLazyListState()
+                LaunchedEffect(p.path) { ls.scrollToItem(0) }
+                LazyColumn(Modifier.fillMaxSize(), state = ls, contentPadding = PaddingValues(vertical = 4.dp)) {
+                    items(visible, key = { it.path }) { f -> FileRow(p, f, selMode, f.path in p.selection, { click(f) }, { long(f) }, { c.sheet = p to f }) }
+                }
+            }
+        }
+    }
+}
+
+private fun Set<String>.toggle(s: String) = if (s in this) this - s else this + s
+
+@Composable
+private fun StorageBanner(c: FmController, p: PaneState) {
+    val ctx = LocalContext.current
+    var granted by remember { mutableStateOf(StorageAccess.granted(ctx)) }
+    val legacy = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted = StorageAccess.granted(ctx) }
+    LaunchedEffect(granted) {
+        while (!granted) { delay(1000); granted = StorageAccess.granted(ctx) }
+        val root = LocalFs.defaultRoot(ctx)
+        if (p.spec?.host != root) p.connect(ConnSpec("LOCAL", root))
+    }
+    if (granted) return
+    MetalCard(Modifier.fillMaxWidth().padding(bottom = 8.dp), padding = 12.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(Icons.Filled.Storage, size = 34.dp); Gap(10.dp)
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.fm_perm_title), style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.fm_perm_text), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            MetalButton(stringResource(R.string.fm_allow), {
+                if (Build.VERSION.SDK_INT >= 30) runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + ctx.packageName))) }
+                    .onFailure { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } }
+                else legacy.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
+            }, icon = Icons.Filled.LockOpen)
+        }
+    }
+    @Suppress("UNUSED_VARIABLE") val u = c
+}
+
+@Composable
+private fun PaneToolbar(c: FmController, p: PaneState) {
+    var menu by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        SmallIcon(Icons.Filled.ArrowUpward, stringResource(R.string.up), enabled = p.fs?.parent(p.path) != null) { p.up() }
+        SmallIcon(Icons.Filled.Search, stringResource(R.string.fm_search)) { p.filtering = !p.filtering; if (!p.filtering) { p.filter = ""; p.stopSearch() } }
+        SmallIcon(Icons.AutoMirrored.Filled.Sort, stringResource(R.string.fm_sort)) { c.dialog = FmDialog.Sort(p) }
+        SmallIcon(if (p.grid) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView, stringResource(R.string.fm_view)) { p.grid = !p.grid; p.savePrefs() }
+        SmallIcon(Icons.Filled.CreateNewFolder, stringResource(R.string.new_folder)) { c.dialog = FmDialog.NewFolder(p) }
+        SmallIcon(Icons.Filled.Refresh, stringResource(R.string.fm_refresh)) { p.refresh() }
+        Spacer(Modifier.weight(1f))
+        Box {
+            SmallIcon(Icons.Filled.MoreVert, null) { menu = true }
+            DropdownMenu(menu, { menu = false }, containerColor = Color(0xFF111215)) {
+                @Composable fun item(t: Int, ic: ImageVector, a: () -> Unit) = DropdownMenuItem({ Text(stringResource(t)) }, { menu = false; a() }, leadingIcon = { Icon(ic, null) })
+                item(R.string.fm_select_all, Icons.Filled.SelectAll) { p.selection = p.visible().map { it.path }.toSet() }
+                item(R.string.fm_select_pattern, Icons.Filled.FilterAlt) { c.dialog = FmDialog.Pattern(p) }
+                item(R.string.fm_new_file, Icons.AutoMirrored.Filled.NoteAdd) { c.dialog = FmDialog.NewFile(p) }
+                item(if (p.showHidden) R.string.fm_hide_hidden else R.string.fm_show_hidden, if (p.showHidden) Icons.Filled.VisibilityOff else Icons.Filled.Visibility) { p.showHidden = !p.showHidden; p.savePrefs() }
+                item(R.string.fm_fav_folder, Icons.Filled.StarBorder) { c.favorite(p, p.path, p.crumbs().lastOrNull()?.first ?: p.path) }
+                item(R.string.fm_copy_path, Icons.Filled.Link) { copy(c.ctx, p.path) }
+                if (p.isLocal) {
+                    item(R.string.fm_storage, Icons.Filled.Storage) { c.dialog = FmDialog.Storage }
+                    item(R.string.fm_recent, Icons.Filled.History) { c.dialog = FmDialog.Recent }
+                } else item(R.string.disconnect, Icons.Filled.LinkOff) { p.disconnect() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmallIcon(icon: ImageVector, desc: String?, enabled: Boolean = true, tint: Color = Color.White, onClick: () -> Unit) =
+    IconButton(onClick, Modifier.size(40.dp), enabled = enabled) { Icon(icon, desc, Modifier.size(21.dp), tint = if (enabled) tint else Color(0xFF3A3D42)) }
+
+@Composable
+private fun SelectionBar(c: FmController, p: PaneState, visible: List<RFile>) {
+    var menu by remember { mutableStateOf(false) }
+    val sel = p.selectedFiles
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(BlueGlossBrush).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        SmallIcon(Icons.Filled.Close, stringResource(R.string.cancel)) { p.selection = emptySet() }
+        Text("${p.selection.size}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(end = 4.dp))
+        Spacer(Modifier.weight(1f))
+        SmallIcon(Icons.Filled.ContentCopy, stringResource(R.string.fm_copy)) { c.toClipboard(p, sel, false) }
+        SmallIcon(Icons.Filled.ContentCut, stringResource(R.string.fm_cut)) { c.toClipboard(p, sel, true) }
+        SmallIcon(Icons.Filled.SwapHoriz, stringResource(R.string.fm_send_other)) { c.sendToOther(p, sel) }
+        SmallIcon(Icons.Filled.Delete, stringResource(R.string.delete), tint = Mtf.Danger) { c.dialog = FmDialog.Delete(p, sel) }
+        Box {
+            SmallIcon(Icons.Filled.MoreVert, null) { menu = true }
+            DropdownMenu(menu, { menu = false }, containerColor = Color(0xFF111215)) {
+                @Composable fun item(t: Int, ic: ImageVector, a: () -> Unit) = DropdownMenuItem({ Text(stringResource(t)) }, { menu = false; a() }, leadingIcon = { Icon(ic, null) })
+                item(R.string.fm_select_all, Icons.Filled.SelectAll) { p.selection = visible.map { it.path }.toSet() }
+                item(R.string.fm_invert, Icons.Filled.FlipToBack) { p.selection = visible.map { it.path }.toSet() - p.selection }
+                if (sel.size == 1) item(R.string.fm_rename, Icons.Filled.DriveFileRenameOutline) { c.dialog = FmDialog.Rename(p, sel[0]) }
+                if (sel.any { !it.dir }) item(R.string.fm_share, Icons.Filled.Share) { c.share(p, sel) }
+                if (p.isLocal) item(R.string.fm_compress, Icons.Filled.FolderZip) { c.dialog = FmDialog.Zip(p, sel) }
+                if (sel.size == 1) item(R.string.fm_properties, Icons.Filled.Info) { c.dialog = FmDialog.Props(p, sel[0]) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchRow(p: PaneState) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(p.filter, { p.filter = it; if (p.results != null && !p.searching) p.results = null }, Modifier.weight(1f).padding(vertical = 4.dp), singleLine = true,
+            placeholder = { Text(stringResource(R.string.fm_filter)) }, leadingIcon = { Icon(Icons.Filled.Search, null) }, textStyle = MaterialTheme.typography.bodyMedium,
+            shape = RoundedCornerShape(14.dp), colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Mtf.Accent, unfocusedBorderColor = Color(0xFF2A2E35)))
+        if (p.searching) SmallIcon(Icons.Filled.Stop, stringResource(R.string.stop)) { p.searching = false }
+        else TextButton({ if (p.filter.isNotBlank()) { val q = p.filter; p.filter = ""; p.search(q) } }, enabled = p.filter.isNotBlank()) { Text(stringResource(R.string.fm_subfolders), fontSize = 12.sp) }
+    }
+}
+
+@Composable
+private fun Breadcrumbs(p: PaneState) {
+    val crumbs = p.crumbs()
+    val st = rememberLazyListState()
+    LaunchedEffect(crumbs.size, p.path) { if (crumbs.isNotEmpty()) st.scrollToItem(crumbs.size - 1) }
+    LazyRow(Modifier.fillMaxWidth().padding(vertical = 4.dp), state = st, verticalAlignment = Alignment.CenterVertically) {
+        itemsIndexed(crumbs) { i, (name, path) ->
+            val last = i == crumbs.size - 1
+            Text(name, Modifier.clip(RoundedCornerShape(50)).background(if (last) Mtf.ChipFill else Color.Transparent).clickable { if (!last) p.open(path) }.padding(horizontal = 10.dp, vertical = 5.dp),
+                style = MaterialTheme.typography.labelLarge, color = if (last) Mtf.OnChip else Mtf.Highlight, maxLines = 1)
+            if (!last) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp), tint = Color(0xFF50555C))
+        }
+    }
+}
+
+private val dateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+fun fileSub(f: RFile) = listOfNotNull(if (f.dir) null else fmtBytes(f.size), f.modified.takeIf { it > 0 }?.let { dateFmt.format(Date(it)) }).joinToString("  ·  ")
+
+@Composable
+private fun FileRow(p: PaneState, f: RFile, selMode: Boolean, selected: Boolean, onClick: () -> Unit, onLong: () -> Unit, onMore: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(shape).background(if (selected) Mtf.ChipFill.copy(alpha = 0.85f) else Color.Transparent)
+        .combinedClickable(onClick = onClick, onLongClick = onLong).padding(horizontal = 6.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box { FileThumb(f, p.isLocal, 40.dp); if (selected) Icon(Icons.Filled.CheckCircle, null, Modifier.size(18.dp).align(Alignment.BottomEnd), tint = Mtf.Accent) }
+        Gap(12.dp)
+        Column(Modifier.weight(1f)) {
+            Text(f.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, color = if (f.hidden) Mtf.Highlight else Color.White)
+            val sub = if (p.results != null) (p.fs?.parent(f.path) ?: "").let { java.net.URLDecoder.decode(it.replace("+", "%2B"), "UTF-8") } else fileSub(f)
+            if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (selMode) Icon(if (selected) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank, null, Modifier.padding(8.dp).size(20.dp), tint = if (selected) Mtf.Accent else Color(0xFF50555C))
+        else IconButton(onMore, Modifier.size(36.dp)) { Icon(Icons.Filled.MoreVert, null, Modifier.size(18.dp), tint = Mtf.Highlight) }
+    }
+}
+
+@Composable
+private fun GridCell(p: PaneState, f: RFile, selected: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(Modifier.clip(shape).background(if (selected) Mtf.ChipFill else Color(0xFF0B0C0E)).border(1.dp, if (selected) Mtf.Accent else Color(0xFF1C1E22), shape)
+        .combinedClickable(onClick = onClick, onLongClick = onLong).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        FileThumb(f, p.isLocal, 72.dp)
+        VGap(6.dp)
+        Text(f.name, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        if (!f.dir) Text(fmtBytes(f.size), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+private val SteelBrush = Brush.verticalGradient(listOf(Color(0xFF2C3037), Color(0xFF17191D), Color(0xFF0E0F12)))
+
+fun typeIcon(f: RFile): Pair<ImageVector, Color> {
+    if (f.dir) return Icons.Filled.Folder to Color.White
+    val m = mimeOf(f.name); val e = f.ext
+    return when {
+        m.startsWith("image") -> Icons.Filled.Image to Color(0xFF7FD6A4)
+        m.startsWith("video") || e == "mkv" -> Icons.Filled.Movie to Color(0xFFFF8A80)
+        m.startsWith("audio") -> Icons.Filled.MusicNote to Color(0xFFC59BFF)
+        e == "apk" || e == "apks" -> Icons.Filled.Android to Color(0xFF9CCC65)
+        e == "pdf" -> Icons.Filled.PictureAsPdf to Color(0xFFFF6B6B)
+        Archive.isArchive(f.name) || e in setOf("rar", "7z", "xz", "bz2") -> Icons.Filled.FolderZip to Mtf.Warn
+        e in setOf("doc", "docx", "odt", "rtf") -> Icons.Filled.Description to Mtf.Accent
+        e in setOf("xls", "xlsx", "ods", "csv") -> Icons.Filled.TableChart to Color(0xFF66BB6A)
+        e in setOf("ppt", "pptx", "odp") -> Icons.Filled.Slideshow to Color(0xFFFFA726)
+        isTextFile(f.name) -> Icons.Filled.Code to Mtf.OnChip
+        else -> Icons.AutoMirrored.Filled.InsertDriveFile to Mtf.Highlight
+    }
+}
+
+@Composable
+fun FileThumb(f: RFile, local: Boolean, size: androidx.compose.ui.unit.Dp) {
+    if (local && !f.dir && (isImage(f.name) || isMedia(f.name) && mimeOf(f.name).startsWith("video"))) {
+        val px = with(androidx.compose.ui.platform.LocalDensity.current) { size.roundToPx() }.coerceAtLeast(96)
+        val bmp by produceState(Thumbs.cached(f.path), f.path) { if (value == null) value = withContext(Dispatchers.IO) { Thumbs.load(f.path, px) } }
+        bmp?.let { Image(it, null, Modifier.size(size).clip(RoundedCornerShape(size / 4)), contentScale = androidx.compose.ui.layout.ContentScale.Crop); return }
+    }
+    val (ic, tint) = typeIcon(f)
+    IconBadge(ic, size = size, tint = tint, brush = if (f.dir) BlueGlossBrush else SteelBrush)
+}
+
+// ---------------------------------------------------------------- connect form (remote pane)
+
+@Composable
+private fun ConnectForm(c: FmController, p: PaneState) {
+    val ctx = LocalContext.current
+    var servers by remember { mutableStateOf(FmStore.servers(ctx)) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        SectionTitle(stringResource(R.string.fm_connect_title))
+        ButtonRow { listOf("SMB", "FTP", "SFTP", "WebDAV").forEach { x -> Chip(x, p.proto == x, { p.proto = x }) } }
+        Field(p.host, { p.host = it }, if (p.proto == "WebDAV") "URL (http(s)://host/path)" else stringResource(R.string.host))
+        if (p.proto == "FTP" || p.proto == "SFTP") Field(p.port, { p.port = it }, stringResource(R.string.port) + " (" + (if (p.proto == "SFTP") "22" else "21") + ")", number = true)
+        if (p.proto == "SMB") Field(p.share, { p.share = it }, stringResource(R.string.smb_share), placeholder = stringResource(R.string.smb_share_hint))
+        Field(p.user, { p.user = it }, stringResource(R.string.username), placeholder = if (p.proto == "SFTP") null else stringResource(R.string.blank_guest))
+        Field(p.pass, { p.pass = it }, stringResource(R.string.password), password = true)
+        if (p.proto == "SMB") Field(p.domain, { p.domain = it }, stringResource(R.string.smb_domain))
+        if (p.proto == "FTP") SwitchRow("FTPS (explicit TLS)", p.tls, { p.tls = it })
+        SwitchRow(stringResource(R.string.fm_save_server), p.save, { p.save = it })
+        ButtonRow {
+            MetalButton(stringResource(R.string.connect), {
+                p.connect(ConnSpec(p.proto, p.host.trim(), p.port.toIntOrNull() ?: 0, p.share.trim(), p.user, p.pass, p.domain, p.tls))
+            }, icon = Icons.Filled.Link, enabled = !p.loading && p.host.isNotBlank())
+        }
+        if (p.loading) Progress(null)
+        ErrorText(p.error)
+        if (servers.isNotEmpty()) {
+            SectionTitle(stringResource(R.string.fm_saved_servers))
+            servers.forEach { s ->
+                ListRow(s.label, listOf(s.proto, s.user.ifBlank { "guest" }).joinToString(" · "), leading = { IconBadge(Icons.Filled.Dns, size = 34.dp) },
+                    trailing = { IconButton({ FmStore.removeServer(ctx, s); servers = FmStore.servers(ctx) }) { Icon(Icons.Filled.Close, stringResource(R.string.delete), tint = Mtf.Highlight) } }) {
+                    p.proto = s.proto; p.host = s.host; p.port = if (s.port > 0) "${s.port}" else ""; p.share = s.share; p.user = s.user; p.pass = s.pass; p.domain = s.domain; p.tls = s.tls
+                    p.connect(s)
+                }
+            }
+        }
+        val favs = remember { FmStore.bookmarks(ctx).filter { !it.spec.isLocal } }
+        if (favs.isNotEmpty()) {
+            SectionTitle(stringResource(R.string.fm_favorites))
+            favs.forEach { b -> ListRow(b.name, b.spec.label, leading = { IconBadge(Icons.Filled.Star, size = 34.dp) }) { c.openBookmark(b) } }
+        }
+        Note(stringResource(R.string.fm_connect_note))
+    }
+}
+
+// ---------------------------------------------------------------- file action sheet
+
+@Composable
+private fun FileSheet(c: FmController, p: PaneState, f: RFile) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val other = c.other(p)
+    fun act(a: () -> Unit) { c.sheet = null; a() }
+    ModalBottomSheet({ c.sheet = null }, sheetState = state, containerColor = Color(0xFF0B0C0E), contentColor = Color.White,
+        dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(36.dp, 4.dp).clip(CircleShape).background(MetallicSilverBrush)) }) {
+        Row(Modifier.padding(horizontal = 18.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            FileThumb(f, p.isLocal, 40.dp); Gap(12.dp)
+            Column(Modifier.weight(1f)) {
+                Text(f.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(fileSub(f).ifEmpty { stringResource(R.string.fm_folder) }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Color(0xFF1C1E22))
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 18.dp)) {
+            SheetRow(Icons.AutoMirrored.Filled.OpenInNew, stringResource(R.string.open)) { act { c.openFile(p, f) } }
+            if (!f.dir) SheetRow(Icons.Filled.Apps, stringResource(R.string.fm_open_with)) { act { c.openFile(p, f, forceWith = true) } }
+            SheetRow(if (p.isLocal) Icons.Filled.Upload else Icons.Filled.Download, if (p.isLocal) stringResource(R.string.fm_copy_to, other.label) else stringResource(R.string.fm_copy_to_phone)) { act { c.sendToOther(p, listOf(f)) } }
+            SheetRow(Icons.Filled.ContentCopy, stringResource(R.string.fm_copy)) { act { c.toClipboard(p, listOf(f), false) } }
+            SheetRow(Icons.Filled.ContentCut, stringResource(R.string.fm_cut)) { act { c.toClipboard(p, listOf(f), true) } }
+            SheetRow(Icons.Filled.DriveFileRenameOutline, stringResource(R.string.fm_rename)) { act { c.dialog = FmDialog.Rename(p, f) } }
+            if (!f.dir) SheetRow(Icons.Filled.Share, stringResource(R.string.fm_share)) { act { c.share(p, listOf(f)) } }
+            if (p.isLocal) {
+                SheetRow(Icons.Filled.FolderZip, stringResource(R.string.fm_compress)) { act { c.dialog = FmDialog.Zip(p, listOf(f)) } }
+                if (!f.dir && Archive.isArchive(f.name)) SheetRow(Icons.Filled.Unarchive, stringResource(R.string.fm_extract)) { act { c.dialog = FmDialog.Extract(p, f) } }
+            }
+            if (f.dir) SheetRow(Icons.Filled.StarBorder, stringResource(R.string.fm_add_fav)) { act { c.favorite(p, f.path, f.name) } }
+            SheetRow(Icons.Filled.Link, stringResource(R.string.fm_copy_path)) { act { copy(c.ctx, f.path) } }
+            SheetRow(Icons.Filled.Info, stringResource(R.string.fm_properties)) { act { c.dialog = FmDialog.Props(p, f) } }
+            SheetRow(Icons.Filled.Delete, stringResource(R.string.delete), Mtf.Danger) { act { c.dialog = FmDialog.Delete(p, listOf(f)) } }
+        }
+    }
+}
+
+@Composable
+private fun SheetRow(icon: ImageVector, text: String, tint: Color = Color.White, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 22.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(22.dp), tint = if (tint == Color.White) Mtf.Accent else tint); Gap(18.dp)
+        Text(text, style = MaterialTheme.typography.bodyLarge, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+// ---------------------------------------------------------------- dialogs
+
+@Composable
+private fun FmAlert(title: String, onDismiss: () -> Unit, confirm: String, onConfirm: () -> Unit, danger: Boolean = false, enabled: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+    AlertDialog(onDismiss, containerColor = Color(0xFF0E0F12), shape = RoundedCornerShape(22.dp),
+        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        text = { Column(content = content) },
+        confirmButton = { TextButton(onConfirm, enabled = enabled) { Text(confirm, color = if (danger) Mtf.Danger else Mtf.Accent) } },
+        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.cancel)) } })
+}
+
+@Composable
+private fun FmDialogs(c: FmController, d: FmDialog) {
+    val ctx = LocalContext.current
+    val close = { c.dialog = null }
+    when (d) {
+        is FmDialog.Rename -> {
+            var name by remember { mutableStateOf(d.f.name) }
+            FmAlert(stringResource(R.string.fm_rename), close, stringResource(R.string.fm_rename), {
+                close(); val n = name.trim(); val p = d.p
+                if (n.isNotEmpty() && n != d.f.name) p.io { fs -> fs.rename(d.f, fs.child(fs.parent(d.f.path) ?: p.path, n, d.f.dir)); val l = fs.list(p.path); withContext(Dispatchers.Main) { p.files = l; p.selection = emptySet() } }
+            }, enabled = name.isNotBlank() && !name.contains('/')) { Field(name, { name = it }, stringResource(R.string.name)) }
+        }
+        is FmDialog.Delete -> FmAlert(stringResource(R.string.delete), close, stringResource(R.string.delete), {
+            close(); val p = d.p
+            p.io(ctx.getString(R.string.fm_deleting)) { fs -> d.files.forEach { FsOps.deleteRecursive(fs, it) }; val l = fs.list(p.path); withContext(Dispatchers.Main) { p.files = l; p.selection = emptySet(); if (p.results != null) p.results = p.results?.filter { r -> d.files.none { it.path == r.path } } } }
+        }, danger = true) {
+            Text(if (d.files.size == 1) stringResource(R.string.fm_delete_one, d.files[0].name) else stringResource(R.string.fm_delete_n, d.files.size), maxLines = 4, overflow = TextOverflow.Ellipsis)
+            if (d.files.any { it.dir }) Text(stringResource(R.string.fm_delete_dirs), color = Mtf.Warn, style = MaterialTheme.typography.bodySmall)
+        }
+        is FmDialog.NewFolder, is FmDialog.NewFile -> {
+            val folder = d is FmDialog.NewFolder; val p = if (d is FmDialog.NewFolder) d.p else (d as FmDialog.NewFile).p
+            var name by remember { mutableStateOf(if (folder) "" else "new.txt") }
+            FmAlert(stringResource(if (folder) R.string.new_folder else R.string.fm_new_file), close, stringResource(R.string.create), {
+                close(); val n = name.trim()
+                p.io { fs -> if (folder) fs.mkdir(p.path, n) else fs.upload(p.path, n, ByteArrayInputStream(ByteArray(0)), 0)
+                    val l = fs.list(p.path); withContext(Dispatchers.Main) { p.files = l
+                        if (!folder) l.firstOrNull { it.name == n }?.let { if (isTextFile(n)) c.openFile(p, it) } } }
+            }, enabled = name.isNotBlank() && !name.contains('/')) { Field(name, { name = it }, stringResource(R.string.name)) }
+        }
+        is FmDialog.Pattern -> {
+            var pat by remember { mutableStateOf("*.jpg") }
+            FmAlert(stringResource(R.string.fm_select_pattern), close, stringResource(R.string.fm_select), {
+                close(); val rx = globToRegex(pat)
+                d.p.selection = d.p.visible().filter { rx.matches(it.name) }.map { it.path }.toSet()
+            }) { Field(pat, { pat = it }, stringResource(R.string.fm_pattern)); Note(stringResource(R.string.fm_pattern_hint)) }
+        }
+        is FmDialog.Conflicts -> AlertDialog(close, containerColor = Color(0xFF0E0F12), shape = RoundedCornerShape(22.dp),
+            title = { Text(stringResource(R.string.fm_conflict_title)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.fm_conflict_text, d.count))
+                    VGap(10.dp)
+                    listOf(Triple(Conflict.RENAME, R.string.fm_keep_both, Icons.Filled.CopyAll), Triple(Conflict.OVERWRITE, R.string.fm_overwrite, Icons.Filled.SwapVert),
+                        Triple(Conflict.SKIP, R.string.fm_skip, Icons.Filled.SkipNext)).forEach { (pol, t, ic) ->
+                        ListRow(stringResource(t), null, leading = { Icon(ic, null, tint = Mtf.Accent) }) { close(); c.start(d.p, d.clip, pol) }
+                    }
+                }
+            }, confirmButton = {}, dismissButton = { TextButton(close) { Text(stringResource(R.string.cancel)) } })
+        is FmDialog.Zip -> {
+            var name by remember { mutableStateOf((if (d.files.size == 1) d.files[0].name.substringBeforeLast('.').ifEmpty { d.files[0].name } else "archive") + ".zip") }
+            FmAlert(stringResource(R.string.fm_compress), close, stringResource(R.string.fm_compress), {
+                close(); val p = d.p; val n = name.trim().let { if (it.endsWith(".zip", true)) it else "$it.zip" }
+                p.io(ctx.getString(R.string.fm_compressing)) { fs ->
+                    val out = File(p.path, FsOps.uniqueName(n, p.files.map { it.name }.toSet()))
+                    Archive.zip(d.files.map { File(it.path) }, out); val l = fs.list(p.path); withContext(Dispatchers.Main) { p.files = l; p.selection = emptySet() } }
+            }, enabled = name.isNotBlank()) { Field(name, { name = it }, stringResource(R.string.name)); Text(stringResource(R.string.fm_items, d.files.size), style = MaterialTheme.typography.bodySmall) }
+        }
+        is FmDialog.Extract -> FmAlert(stringResource(R.string.fm_extract), close, stringResource(R.string.fm_extract), {
+            close(); val p = d.p
+            p.io(ctx.getString(R.string.fm_extracting)) { fs ->
+                val base = d.f.name.removeSuffix(".gz").removeSuffix(".tar").removeSuffix(".tgz").removeSuffix(".zip").ifEmpty { "extracted" }
+                val dest = File(p.path, FsOps.uniqueName(base, p.files.map { it.name }.toSet()))
+                val n = Archive.extract(File(d.f.path), dest)
+                val l = fs.list(p.path); withContext(Dispatchers.Main) { p.files = l; toast(ctx, ctx.getString(R.string.fm_extracted, n, dest.name)) } }
+        }) { Text(d.f.name, maxLines = 2, overflow = TextOverflow.Ellipsis); Note(stringResource(R.string.fm_extract_note)) }
+        is FmDialog.Sort -> AlertDialog(close, containerColor = Color(0xFF0E0F12), shape = RoundedCornerShape(22.dp), title = { Text(stringResource(R.string.fm_sort)) },
+            text = {
+                Column {
+                    FmSort.entries.forEach { s ->
+                        Row(Modifier.fillMaxWidth().clickable { d.p.sort = s; d.p.savePrefs() }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(d.p.sort == s, { d.p.sort = s; d.p.savePrefs() }); Text(stringResource(s.label))
+                        }
+                    }
+                    HorizontalDivider(color = Color(0xFF1C1E22))
+                    ButtonRow { Chip(stringResource(R.string.fm_asc), d.p.asc, { d.p.asc = true; d.p.savePrefs() }); Chip(stringResource(R.string.fm_desc), !d.p.asc, { d.p.asc = false; d.p.savePrefs() }) }
+                }
+            }, confirmButton = { TextButton(close) { Text(stringResource(R.string.close)) } })
+        is FmDialog.Props -> PropertiesDialog(c, d.p, d.f, close)
+        FmDialog.Storage -> StorageDialog(close)
+        FmDialog.Recent -> RecentDialog(close) { file -> close(); c.local.open(file.parent ?: "/"); c.goto = 0
+            c.openFile(c.local, RFile(file.name, file.absolutePath, false, file.length(), file.lastModified())) }
+        FmDialog.Favorites -> {
+            var favs by remember { mutableStateOf(FmStore.bookmarks(ctx)) }
+            AlertDialog(close, containerColor = Color(0xFF0E0F12), shape = RoundedCornerShape(22.dp), title = { Text(stringResource(R.string.fm_favorites)) },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        if (favs.isEmpty()) Note(stringResource(R.string.fm_no_favs))
+                        favs.forEach { b -> ListRow(b.name, b.spec.label + "  ·  " + b.path.takeLast(40), leading = { IconBadge(if (b.spec.isLocal) Icons.Filled.PhoneAndroid else Icons.Filled.Dns, size = 32.dp) },
+                            trailing = { IconButton({ FmStore.removeBookmark(ctx, b); favs = FmStore.bookmarks(ctx) }) { Icon(Icons.Filled.Close, null, tint = Mtf.Highlight) } }) { c.openBookmark(b) } }
+                    }
+                }, confirmButton = { TextButton(close) { Text(stringResource(R.string.close)) } })
+        }
+    }
+}
+
+fun globToRegex(glob: String): Regex {
+    val sb = StringBuilder()
+    for (ch in glob.trim()) when (ch) { '*' -> sb.append(".*"); '?' -> sb.append('.'); else -> sb.append(Regex.escape(ch.toString())) }
+    return Regex(sb.toString(), RegexOption.IGNORE_CASE)
+}
+
+@Composable
+private fun PropertiesDialog(c: FmController, p: PaneState, f: RFile, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    var size by remember { mutableStateOf<String?>(null) }
+    var md5 by remember { mutableStateOf<String?>(null) }
+    var sha by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var cancelled by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    DisposableEffect(Unit) { onDispose { cancelled = true } }
+    suspend fun <T> withFs(block: (RemoteFs) -> T): T = withContext(Dispatchers.IO) {
+        val s = p.spec!!; val fs = s.connect(ctx)
+        try { block(fs) } finally { runCatching { fs.close() } }
+    }
+    LaunchedEffect(f.path) {
+        if (f.dir) size = runCatching { withFs { fs -> FsOps.sizeOf(fs, f) { cancelled } }.let { (b, n) -> "${fmtBytes(b)}  ·  " + ctx.getString(R.string.fm_files_n, n) } }.getOrElse { it.message }
+    }
+    AlertDialog(onClose, containerColor = Color(0xFF0E0F12), shape = RoundedCornerShape(22.dp),
+        title = { Row(verticalAlignment = Alignment.CenterVertically) { FileThumb(f, p.isLocal, 36.dp); Gap(10.dp); Text(stringResource(R.string.fm_properties)) } },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                KeyValue(stringResource(R.string.name), f.name)
+                KeyValue(stringResource(R.string.fm_location), (p.fs?.parent(f.path) ?: p.path))
+                KeyValue(stringResource(R.string.fm_type), if (f.dir) stringResource(R.string.fm_folder) else mimeOf(f.name))
+                KeyValue(stringResource(R.string.fm_size), if (f.dir) (size ?: "…") else "${fmtBytes(f.size)}  (${"%,d".format(f.size)} B)")
+                KeyValue(stringResource(R.string.fm_modified), f.modified.takeIf { it > 0 }?.let { dateFmt.format(Date(it)) })
+                if (p.isLocal) File(f.path).let { KeyValue(stringResource(R.string.fm_perms), (if (it.canRead()) "r" else "-") + (if (it.canWrite()) "w" else "-") + if (it.isHidden) "  hidden" else "") }
+                if (!f.dir) {
+                    VGap(8.dp)
+                    md5?.let { Hash("MD5", it) }; sha?.let { Hash("SHA-256", it) }
+                    if (md5 == null || sha == null) ButtonRow {
+                        MetalOutlinedButton(stringResource(R.string.fm_checksum), {
+                            busy = true
+                            scope.launch { try { withFs { fs -> val a = FsOps.checksum(fs, f, "MD5") { cancelled }; md5 = a; sha = FsOps.checksum(fs, f, "SHA-256") { cancelled } } }
+                                catch (e: Throwable) { if (e !is CancellationException) md5 = e.message } finally { busy = false } }
+                        }, enabled = !busy, icon = Icons.Filled.Fingerprint)
+                    }
+                    if (busy) Progress(null)
+                }
+            }
+        }, confirmButton = { TextButton(onClose) { Text(stringResource(R.string.close)) } })
+    @Suppress("UNUSED_VARIABLE") val u = c
+}
+
+@Composable
+private fun Hash(k: String, v: String) {
+    val ctx = LocalContext.current
+    Column(Modifier.fillMaxWidth().clickable { copy(ctx, v) }.padding(vertical = 4.dp)) {
+        Text(k, style = MaterialTheme.typography.labelMedium, color = Mtf.Accent)
+        Text(v, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+    }
+}
+
+// ---------------------------------------------------------------- transfers screen
+
+@Composable
+fun TransfersScreen(@Suppress("UNUSED_PARAMETER") args: ToolArgs) {
+    val nav = LocalNav.current
+    val jobs by Transfers.jobs.collectAsState()
+    ToolScaffold(stringResource(R.string.fm_transfers), nav::back, actions = {
+        IconButton({ Transfers.clearFinished() }) { Icon(Icons.Filled.ClearAll, stringResource(R.string.fm_clear_done)) }
+        IconButton({ Transfers.cancelAll() }) { Icon(Icons.Filled.StopCircle, stringResource(R.string.fm_cancel_all), tint = Mtf.Danger) }
+    }) {
+        if (jobs.isEmpty()) Note(stringResource(R.string.fm_no_transfers))
+        jobs.reversed().forEach { j -> TransferCard(j) }
+    }
+}
+
+@Composable
+private fun TransferCard(j: TransferJob) {
+    val p by j.progress.collectAsState()
+    MetalCard(Modifier.fillMaxWidth().padding(vertical = 4.dp), padding = 12.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(when (p.state) { TState.DONE -> Icons.Filled.CheckCircle; TState.FAILED -> Icons.Filled.ErrorOutline; TState.CANCELLED -> Icons.Filled.Block; else -> if (j.move) Icons.Filled.ContentCut else Icons.Filled.ContentCopy }, size = 34.dp,
+                tint = when (p.state) { TState.DONE -> Mtf.Ok; TState.FAILED -> Mtf.Danger; else -> Color.White })
+            Gap(10.dp)
+            Column(Modifier.weight(1f)) {
+                Text(j.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(j.src.label + " → " + j.dstDir.takeLast(40), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (p.state == TState.RUNNING || p.state == TState.QUEUED) IconButton({ Transfers.cancel(j) }) { Icon(Icons.Filled.Close, stringResource(R.string.cancel), tint = Mtf.Danger) }
+        }
+        VGap(6.dp)
+        if (p.state == TState.RUNNING) LinearProgressIndicator({ p.fraction }, Modifier.fillMaxWidth().height(4.dp).clip(CircleShape), color = Mtf.Accent, trackColor = Color(0xFF1A1C20))
+        val stateText = when (p.state) {
+            TState.QUEUED -> stringResource(R.string.fm_queued)
+            TState.RUNNING -> "${fmtBytes(p.done)} / ${fmtBytes(p.total)}  ·  ${p.files}/${p.totalFiles}  ·  ${speedEta(p)}"
+            TState.DONE -> stringResource(R.string.fm_done) + "  ·  ${fmtBytes(p.done)}  ·  ${fmtBytes(p.speed.toLong())}/s"
+            TState.FAILED -> stringResource(R.string.fm_failed) + ": " + (p.error ?: "")
+            TState.CANCELLED -> stringResource(R.string.fm_cancelled)
+        }
+        Text(stateText, style = MaterialTheme.typography.bodySmall, color = if (p.state == TState.FAILED) Mtf.Danger else Mtf.Highlight, modifier = Modifier.padding(top = 4.dp))
+        if (p.state == TState.RUNNING && p.current.isNotEmpty()) Text(p.current, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
