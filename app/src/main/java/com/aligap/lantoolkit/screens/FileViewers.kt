@@ -64,7 +64,6 @@ import java.io.File
 sealed interface Viewer {
     data class Images(val files: List<File>, val start: Int, val mtimes: List<Long> = emptyList()) : Viewer
     data class Media(val url: String, val title: String) : Viewer
-    data class Music(val files: List<File>, val start: Int) : Viewer
     /** [save] is called after the text was written back to [file]; null = local file (saved in place). */
     data class Text(val file: File, val title: String, val save: ((File) -> Unit)?) : Viewer
 }
@@ -108,7 +107,6 @@ private fun FullScreen(title: String, onClose: () -> Unit, actions: @Composable 
 fun ViewerHost(v: Viewer, c: FmController, onClose: () -> Unit) {
     when (v) {
         is Viewer.Images -> ImageViewer(v, c, onClose)
-        is Viewer.Music -> MusicPlayer(v.files, v.start, onClose)
         is Viewer.Media -> FullScreen(v.title, onClose) {
             Box(Modifier.fillMaxSize().padding(top = 64.dp).navigationBarsPadding(), contentAlignment = Alignment.Center) {
                 var err by remember { mutableStateOf<String?>(null) }

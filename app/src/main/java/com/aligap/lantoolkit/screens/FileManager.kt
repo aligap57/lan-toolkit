@@ -402,7 +402,7 @@ class FmController(val ctx: Context, val scope: CoroutineScope) {
                 forceWith -> openWith(file)
                 isImage(f.name) -> { val imgs = p.visible().filter { !it.dir && isImage(it.name) }; viewer = Viewer.Images(imgs.map { File(it.path) }, imgs.indexOfFirst { it.path == f.path }.coerceAtLeast(0), imgs.map { it.modified }) }
                 mimeOf(f.name).startsWith("audio") -> { val songs = p.visible().filter { !it.dir && mimeOf(it.name).startsWith("audio") }
-                    viewer = Viewer.Music(songs.map { File(it.path) }, songs.indexOfFirst { it.path == f.path }.coerceAtLeast(0)) }
+                    com.aligap.lantoolkit.data.Playback.open(songs.map { File(it.path) }, songs.indexOfFirst { it.path == f.path }.coerceAtLeast(0)) }
                 isMedia(f.name) -> viewer = Viewer.Media(Uri.fromFile(file).toString(), f.name)
                 isTextFile(f.name) -> viewer = Viewer.Text(file, f.name, null)
                 Archive.isArchive(f.name) -> dialog = FmDialog.Extract(p, f)

@@ -16,6 +16,19 @@ class MainActivity : AppCompatActivity() {
         Notify.ensure(this)
         Thread { Inventory.load(applicationContext); com.aligap.lantoolkit.net.Oui.load(applicationContext) }.start()
         val route = intent?.getStringExtra("route")
+        if (intent?.getBooleanExtra("open_player", false) == true) openPlayerFromIntent()
+        com.aligap.lantoolkit.data.Playback.reconnectIfRunning()
         setContent { LanTheme { AppShell(route) } }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra("open_player", false)) openPlayerFromIntent()
+    }
+
+    /** Tapped the media notification: reconnect to the playing service and show the player. */
+    private fun openPlayerFromIntent() {
+        com.aligap.lantoolkit.data.Playback.connect { c -> if (c.mediaItemCount > 0) com.aligap.lantoolkit.data.Playback.showPlayer = true }
     }
 }

@@ -449,6 +449,7 @@ fun SettingsScreen() {
             Note(stringResource(R.string.set_timeout_note))
         }
         NotificationSettingsEntry()
+        com.aligap.lantoolkit.ui.UpdateSettings()
         SectionTitle(stringResource(R.string.set_about))
         MetalCard(Modifier.fillMaxWidth()) {
             KeyValue(stringResource(R.string.version), BuildConfig.VERSION_NAME)

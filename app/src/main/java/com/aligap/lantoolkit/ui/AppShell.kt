@@ -96,7 +96,9 @@ fun AppShell(startRoute: String?) {
     val route = entry?.destination?.route ?: "home"
     LaunchedEffect(startRoute) { if (startRoute != null && startRoute != "home") nav.top(startRoute) }
     FirstLaunchNotificationPrompt()
+    UpdateHost()
 
+    Box(Modifier.fillMaxSize()) {
     ModalNavigationDrawer(drawerState = drawer, drawerContent = {
         ModalDrawerSheet(drawerContainerColor = Color(0xFF050506), modifier = Modifier.width(300.dp)) {
             MetalHeaderBox {
@@ -124,6 +126,8 @@ fun AppShell(startRoute: String?) {
     }) {
         androidx.compose.runtime.CompositionLocalProvider(LocalNav provides nav) {
             Scaffold(containerColor = Color.Black, contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0), bottomBar = {
+                Column {
+                com.aligap.lantoolkit.screens.MiniPlayer(withNavInset = !TABS.any { it.route == route })
                 if (TABS.any { it.route == route }) {
                     Box {
                         NavigationBar(containerColor = Color(0xFF070708), tonalElevation = 0.dp, modifier = Modifier.background(HeaderBrush)) {
@@ -136,6 +140,7 @@ fun AppShell(startRoute: String?) {
                         }
                         Box(Modifier.fillMaxWidth().height(1.dp).background(MetallicSilverBrush))
                     }
+                }
                 }
             }) { pad ->
                 NavHost(controller, startDestination = "home", modifier = Modifier.fillMaxSize().padding(pad)) {
@@ -158,6 +163,12 @@ fun AppShell(startRoute: String?) {
                 }
             }
         }
+    }
+    // full-screen music player overlay (inside the edge-to-edge activity, above everything); system back closes it
+    if (com.aligap.lantoolkit.data.Playback.showPlayer && com.aligap.lantoolkit.data.Playback.controller != null) {
+        androidx.activity.compose.BackHandler { com.aligap.lantoolkit.data.Playback.showPlayer = false }
+        com.aligap.lantoolkit.screens.MusicPlayer { com.aligap.lantoolkit.data.Playback.showPlayer = false }
+    }
     }
 }
 

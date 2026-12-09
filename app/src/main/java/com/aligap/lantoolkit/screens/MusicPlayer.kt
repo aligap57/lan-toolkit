@@ -3,6 +3,7 @@ package com.aligap.lantoolkit.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,70 +36,58 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
 import com.aligap.lantoolkit.R
 import com.aligap.lantoolkit.net.LyricsDoc
-import com.aligap.lantoolkit.net.MusicTags
+import com.aligap.lantoolkit.data.Playback
+import com.aligap.lantoolkit.data.TagCache
 import com.aligap.lantoolkit.net.TrackTags
 import com.aligap.lantoolkit.ui.*
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import java.io.File
 
 private fun mmss(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); return "%d:%02d".format(s / 60, s % 60) }
 
-/** Music player with album art and synced lyrics (LRC embedded in the file, ID3 SYLT, or a sidecar .lrc). */
+/** Full-screen music player (rendered as an overlay in the activity, so system-bar insets are the activity's). Controls the [Playback] service. */
 @Composable
-fun MusicPlayer(files: List<File>, start: Int, onClose: () -> Unit) {
-    val ctx = LocalContext.current
-    var index by remember { mutableIntStateOf(start.coerceIn(0, (files.size - 1).coerceAtLeast(0))) }
-    val file = files.getOrNull(index) ?: return
-    val player = remember {
-        ExoPlayer.Builder(ctx).build().apply {
-            setMediaItems(files.map { MediaItem.fromUri(android.net.Uri.fromFile(it)) }, index, 0L); prepare(); playWhenReady = true
-        }
-    }
+fun MusicPlayer(onClose: () -> Unit) {
+    val player = Playback.controller
+    if (player == null) { LaunchedEffect(Unit) { Playback.connect() }; Box(Modifier.fillMaxSize().background(Color.Black)); return }
+    var index by remember(player) { mutableIntStateOf(player.currentMediaItemIndex) }
+    var count by remember(player) { mutableIntStateOf(player.mediaItemCount) }
+    var playing by remember(player) { mutableStateOf(player.isPlaying) }
     DisposableEffect(player) {
-        val l = object : Player.Listener { override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { index = player.currentMediaItemIndex } }
-        player.addListener(l); onDispose { player.removeListener(l); player.release() }
+        val l = object : Player.Listener {
+            override fun onEvents(p: Player, events: Player.Events) { index = p.currentMediaItemIndex; count = p.mediaItemCount; playing = p.isPlaying }
+        }
+        player.addListener(l); onDispose { player.removeListener(l) }
     }
+    val files = remember(player, count) { (0 until count).map { File(player.getMediaItemAt(it).mediaId) } }
+    val file = files.getOrNull(index) ?: run { Box(Modifier.fillMaxSize().background(Color.Black)); return }
     // Tags/lyrics of the track that is *shown*. When the song changes, the previous track's layout stays until the new
     // track's tags are loaded (or instantly from the cache), so the cover and the lyrics layouts never flash in between.
-    val tagCache = remember { HashMap<String, TrackTags>() }
     var shown by remember { mutableStateOf<Pair<String, TrackTags?>?>(null) }
     LaunchedEffect(file.path) {
-        if (!tagCache.containsKey(file.path)) {
-            val t = withContext(Dispatchers.IO) { runCatching { MusicTags.read(file) }.getOrNull() } ?: TrackTags(null, null, null, null, null)
-            tagCache[file.path] = t
-        }
-        shown = file.path to tagCache[file.path]
+        val t = TagCache.get(file)
+        shown = file.path to t
         // prefetch the neighbouring tracks' lyrics/art
-        listOf(index + 1, index - 1, index + 2).mapNotNull { files.getOrNull(it) }.forEach { n ->
-            if (!tagCache.containsKey(n.path)) tagCache[n.path] = withContext(Dispatchers.IO) { runCatching { MusicTags.read(n) }.getOrNull() ?: TrackTags(null, null, null, null, null) }
-        }
+        listOf(index + 1, index - 1).mapNotNull { files.getOrNull(it) }.forEach { TagCache.get(it) }
     }
     val tags = shown?.second
     val loaded = shown != null
-    var pos by remember { mutableLongStateOf(0L) }
-    var dur by remember { mutableLongStateOf(0L) }
-    var playing by remember { mutableStateOf(true) }
+    var pos by remember { mutableLongStateOf(player.currentPosition) }
+    var dur by remember { mutableLongStateOf(player.duration.coerceAtLeast(0)) }
     val appVisible by com.aligap.lantoolkit.ui.rememberAppInForeground()
     LaunchedEffect(player, appVisible) {
         if (!appVisible) return@LaunchedEffect
-        while (true) { pos = player.currentPosition; dur = player.duration.coerceAtLeast(0); playing = player.isPlaying; delay(250) }
+        while (true) { pos = player.currentPosition; dur = player.duration.coerceAtLeast(0); delay(250) }
     }
     var showLyrics by remember { mutableStateOf(true) }
     var seekDrag by remember { mutableStateOf<Float?>(null) }
 
-    Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        // Robust navigation-bar height (dialog window + activity window + fallback dimen); the dialog does not always get insets dispatched
-        val navBottom = com.aligap.lantoolkit.ui.rememberNavBarBottom().value
-        Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
+    // overlay: swallow touches so nothing underneath reacts; insets are those of the (edge-to-edge) activity window
+    run {
+        Column(Modifier.fillMaxSize().background(Color.Black).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}.statusBarsPadding()) {
             MetalHeaderBox {
                 Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
@@ -130,7 +119,7 @@ fun MusicPlayer(files: List<File>, start: Int, onClose: () -> Unit) {
                 }
             }
             // transport
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = navBottom + 16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp).navigationBarsPadding().padding(bottom = 16.dp)) {
                 Slider(seekDrag ?: pos.toFloat().coerceIn(0f, dur.toFloat().coerceAtLeast(1f)), { seekDrag = it }, valueRange = 0f..dur.toFloat().coerceAtLeast(1f),
                     onValueChangeFinished = { seekDrag?.let { player.seekTo(it.toLong()) }; seekDrag = null },
                     colors = SliderDefaults.colors(thumbColor = Mtf.Accent, activeTrackColor = Mtf.Accent, inactiveTrackColor = Color(0xFF2A2E35)))
@@ -142,7 +131,7 @@ fun MusicPlayer(files: List<File>, start: Int, onClose: () -> Unit) {
                         Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, Modifier.size(36.dp), tint = Color.White)
                     }
                     IconButton({ player.seekTo(player.currentPosition + 10_000) }) { Icon(Icons.Filled.Forward10, null, Modifier.size(30.dp)) }
-                    IconButton({ if (player.hasNextMediaItem()) player.seekToNextMediaItem() }, enabled = index < files.lastIndex) { Icon(Icons.Filled.SkipNext, null, Modifier.size(34.dp)) }
+                    IconButton({ if (player.hasNextMediaItem()) player.seekToNextMediaItem() }, enabled = index < count - 1) { Icon(Icons.Filled.SkipNext, null, Modifier.size(34.dp)) }
                 }
             }
         }
@@ -189,5 +178,24 @@ fun LyricsView(doc: LyricsDoc, posMs: Long, onSeek: (Long) -> Unit) {
                 .padding(horizontal = 22.dp, vertical = 9.dp), color = if (active && l.words.isEmpty()) Mtf.Accent else color, style = style)
         }
         item { Spacer(Modifier.height(240.dp)) }
+    }
+}
+
+/** Compact "now playing" bar shown above the bottom navigation while music is playing in the background; tap to reopen the player. */
+@Composable
+fun MiniPlayer(withNavInset: Boolean) {
+    if (!Playback.hasMedia || Playback.showPlayer) return
+    Column(Modifier.fillMaxWidth().background(HeaderBrush)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(MetallicSilverBrush))
+        Row(Modifier.fillMaxWidth().clickable { Playback.showPlayer = true }.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.MusicNote, null, tint = Mtf.Accent, modifier = Modifier.size(22.dp))
+            Gap(10.dp)
+            Text(Playback.title ?: "", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content))
+            IconButton({ Playback.controller?.let { if (it.isPlaying) it.pause() else it.play() } }) {
+                Icon(if (Playback.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, stringResource(R.string.mp_play_pause), tint = Color.White)
+            }
+            IconButton({ Playback.stop() }) { Icon(Icons.Filled.Close, stringResource(R.string.mp_stop), tint = Color(0xFF9A9CA4)) }
+        }
+        if (withNavInset) Spacer(Modifier.navigationBarsPadding())
     }
 }

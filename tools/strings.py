@@ -241,6 +241,19 @@ S = {
 "set_notifications": ("Notifications", "اعلان‌ها"), "set_enable_notifications": ("Enable notifications", "فعال کردن اعلان‌ها"),
 "set_enable_notifications_sub": ("Notifications are off. Tap to open notification settings.", "اعلان‌ها خاموش است. برای باز کردن تنظیمات اعلان بزن."),
 "share_channel": ("Share server", "سرور اشتراک"), "share_notif_title": ("Share server running", "سرور اشتراک روشن است"),
+"mp_play_pause": ("Play / pause", "پخش / توقف"), "mp_stop": ("Stop", "توقف کامل"),
+"upd_section": ("Updates", "به‌روزرسانی"), "upd_check": ("Check for updates", "بررسی به‌روزرسانی"), "upd_current": ("Current version %1$s", "نسخه فعلی %1$s"),
+"upd_checking": ("Checking…", "در حال بررسی…"), "upd_uptodate": ("You're up to date", "برنامه به‌روز است"), "upd_available": ("Version %1$s is available", "نسخه %1$s موجود است"),
+"upd_offline": ("No internet connection", "اینترنت وصل نیست"), "upd_ratelimit": ("GitHub request limit reached, try again later", "محدودیت درخواست GitHub پر شده، بعداً دوباره امتحان کنید"),
+"upd_failed": ("Couldn't check for updates", "بررسی به‌روزرسانی انجام نشد"),
+"upd_auto": ("Check automatically", "بررسی خودکار"), "upd_auto_sub": ("Once a day when the app opens", "روزی یک بار هنگام باز شدن برنامه"),
+"upd_title": ("Update available", "به‌روزرسانی جدید"), "upd_version_line": ("%1$s → %2$s", "%1$s ← %2$s"),
+"upd_update": ("Update", "به‌روزرسانی"), "upd_later": ("Later", "بعداً"), "upd_skip": ("Skip this version", "رد کردن این نسخه"), "upd_cancel": ("Cancel", "لغو"),
+"upd_downloading": ("Downloading… %1$d%%", "در حال دانلود… %1$d%%"), "upd_downloading_unknown": ("Downloading…", "در حال دانلود…"),
+"upd_no_apk": ("This release has no APK file", "این نسخه فایل APK ندارد"), "upd_download_failed": ("Download failed. Check your connection and try again.", "دانلود انجام نشد. اینترنت را بررسی کنید و دوباره امتحان کنید."),
+"upd_mismatch": ("The downloaded file is not signed with the same key as the installed app. It was not installed.", "فایل دانلودشده با همان کلیدِ برنامه‌ی نصب‌شده امضا نشده است. نصب نشد."),
+"upd_perm_text": ("To install the update, allow “Install unknown apps” for LAN Toolkit, then come back. The installation continues automatically.", "برای نصب، اجازه‌ی «نصب برنامه‌های ناشناس» را برای LAN Toolkit روشن کنید و برگردید. نصب خودکار ادامه پیدا می‌کند."),
+"upd_open_settings": ("Open settings", "باز کردن تنظیمات"),
 }
 
 def esc(s):
