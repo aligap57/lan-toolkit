@@ -313,6 +313,8 @@ class FmController(val ctx: Context, val scope: CoroutineScope) {
     var dialog by mutableStateOf<FmDialog?>(null)
     var viewer by mutableStateOf<Viewer?>(null)
     var cast by mutableStateOf<Pair<List<com.aligap.lantoolkit.net.CastItem>, Int>?>(null)
+    /** Set by the File Manager screen: asks for the notification permission (once) before a transfer starts. */
+    var notifGate: (((() -> Unit)) -> Unit)? = null
     private fun castItem(p: PaneState, f: RFile) =
         if (p.isLocal) com.aligap.lantoolkit.net.CastItem(f.name, f.size, localPath = f.path) else com.aligap.lantoolkit.net.CastItem(f.name, f.size, spec = p.spec, remote = f)
     /** "Play on device": one file (audio/images queue the folder's same-kind files) or a multi-selection as a queue. */
@@ -351,7 +353,8 @@ class FmController(val ctx: Context, val scope: CoroutineScope) {
     }
 
     fun start(target: PaneState, c: Clip, policy: Conflict) {
-        Transfers.enqueue(ctx, c.move, c.spec, c.items, target.spec!!, target.path, policy)
+        notifGate?.invoke { Transfers.enqueue(ctx, c.move, c.spec, c.items, target.spec!!, target.path, policy) }
+            ?: Transfers.enqueue(ctx, c.move, c.spec, c.items, target.spec!!, target.path, policy)
         if (c.move && FmClipboard.clip == c) FmClipboard.clip = null
         target.selection = emptySet()
         toast(ctx, s(R.string.fm_transfer_started))
@@ -441,6 +444,8 @@ fun FileManagerScreen(args: ToolArgs, proto: String? = null) {
     val scope = rememberCoroutineScope()
     FmViewPrefs.load(ctx)
     val c = remember { FmController(ctx, scope) }
+    val notifGate = com.aligap.lantoolkit.ui.rememberNotificationGate()
+    androidx.compose.runtime.SideEffect { c.notifGate = notifGate }
     val local = c.local; val remote = c.remote
     LaunchedEffect(Unit) {
         local.connect(ConnSpec.local(ctx))

@@ -95,6 +95,7 @@ fun AppShell(startRoute: String?) {
     val entry by controller.currentBackStackEntryAsState()
     val route = entry?.destination?.route ?: "home"
     LaunchedEffect(startRoute) { if (startRoute != null && startRoute != "home") nav.top(startRoute) }
+    FirstLaunchNotificationPrompt()
 
     ModalNavigationDrawer(drawerState = drawer, drawerContent = {
         ModalDrawerSheet(drawerContainerColor = Color(0xFF050506), modifier = Modifier.width(300.dp)) {

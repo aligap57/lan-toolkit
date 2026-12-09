@@ -235,6 +235,12 @@ S = {
 "mp_no_lyrics": ("No lyrics in this file (no LRC/USLT/SYLT tag or .lrc file)", "این فایل متن آهنگ ندارد (تگ LRC/USLT/SYLT یا فایل .lrc نیست)"),
 "dev_saved": ("Saved", "ذخیره‌شده"), "dev_found": ("Found on the network", "پیدا شده در شبکه"),
 "dev_online": ("Online", "آنلاین"), "dev_offline": ("Offline", "آفلاین"), "dev_checking": ("Checking…", "در حال بررسی…"),
+"notif_perm_title": ("Allow notifications?", "اجازه اعلان‌ها؟"),
+"notif_perm_text": ("LAN Toolkit uses notifications for background transfers, Play on device, the share server, Watcher alerts and new-device alerts.", "LAN Toolkit برای انتقال در پس‌زمینه، پخش روی دستگاه، سرور اشتراک، هشدارهای دیده‌بان و دستگاه‌های جدید از اعلان استفاده می‌کند."),
+"notif_perm_allow": ("Allow", "اجازه"), "notif_perm_later": ("Not now", "فعلاً نه"),
+"set_notifications": ("Notifications", "اعلان‌ها"), "set_enable_notifications": ("Enable notifications", "فعال کردن اعلان‌ها"),
+"set_enable_notifications_sub": ("Notifications are off. Tap to open notification settings.", "اعلان‌ها خاموش است. برای باز کردن تنظیمات اعلان بزن."),
+"share_channel": ("Share server", "سرور اشتراک"), "share_notif_title": ("Share server running", "سرور اشتراک روشن است"),
 }
 
 def esc(s):

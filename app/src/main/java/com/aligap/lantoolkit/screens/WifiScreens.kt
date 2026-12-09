@@ -62,7 +62,9 @@ fun WifiScreen(@Suppress("UNUSED_PARAMETER") args: ToolArgs) {
         ContextCompat.registerReceiver(ctx, rcv, IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
         onDispose { runCatching { ctx.unregisterReceiver(rcv) } }
     }
-    LaunchedEffect(Unit) {
+    val appVisible by com.aligap.lantoolkit.ui.rememberAppInForeground()
+    LaunchedEffect(appVisible) {
+        if (!appVisible) return@LaunchedEffect
         net.frequency?.let { band = WifiChannels.band(it) }
         while (true) { @Suppress("DEPRECATION") throttled = !runCatching { wm.startScan() }.getOrDefault(false); delay(1500); aps = readAps(wm); net = NetInfo.snapshot(ctx); delay(8500) }
     }
@@ -193,6 +195,8 @@ fun NetSpeedScreen(@Suppress("UNUSED_PARAMETER") args: ToolArgs) {
     var base by remember { mutableStateOf("https://speed.cloudflare.com") }
     var streams by remember { mutableStateOf("4") }
     val running by SpeedRunner.running.collectAsState()
+    val appVisible by com.aligap.lantoolkit.ui.rememberAppInForeground()
+    LaunchedEffect(appVisible) { if (!appVisible && SpeedRunner.running.value) SpeedRunner.stop() }
     val phase by SpeedRunner.phase.collectAsState()
     val live by SpeedRunner.live.collectAsState()
     val ping by SpeedRunner.ping.collectAsState()

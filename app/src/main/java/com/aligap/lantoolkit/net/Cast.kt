@@ -235,12 +235,36 @@ object CastSession {
     }
     private fun tag(xml: String, t: String) = Regex("<(?:\\w+:)?$t>(.*?)</(?:\\w+:)?$t>", RegexOption.DOT_MATCHES_ALL).find(xml)?.groupValues?.get(1)
 
-    /** Prepares the session; the caller then starts CastService which calls [begin]. */
+    /** Prepares the session; the caller then starts CastService, which calls [begin] once it is in the foreground. */
+    private class Pending(val d: CastDevice, val items: List<CastItem>, val start: Int)
+    @Volatile private var pending: Pending? = null
+    /** True when a new session waits for the previous service instance to be destroyed. */
+    fun hasPending() = pending != null
+
     fun prepare(ctx: Context, d: CastDevice, items: List<CastItem>, start: Int) {
         appCtx = ctx.applicationContext
+        if (active.value) {
+            // switching device/queue: end the running session; its service stops itself and onDestroy starts the queued one
+            pending = Pending(d, items, start)
+            val old = device.value
+            scope.launch { old?.let { runCatching { Ssdp.soap(it.avtUrl, it.avtType, "Stop", listOf("InstanceID" to "0")) } } }
+            end()
+            return
+        }
+        activate(d, items, start)
+    }
+    private fun activate(d: CastDevice, items: List<CastItem>, start: Int) {
+        val ctx = appCtx ?: return
         CastDevice.remember(ctx, d)
         device.value = d; queue.value = items; index.value = start.coerceIn(0, (items.size - 1).coerceAtLeast(0))
         error.value = null; transport.value = "TRANSITIONING"; position.value = 0; duration.value = 0; active.value = true
+    }
+    /** Called by the old service in onDestroy: if a session was queued, start its foreground service now. */
+    fun startPendingIfAny() {
+        val p = pending ?: return
+        pending = null
+        activate(p.d, p.items, p.start)
+        appCtx?.let { ctx -> runCatching { androidx.core.content.ContextCompat.startForegroundService(ctx, android.content.Intent(ctx, com.aligap.lantoolkit.data.CastService::class.java)) } }
     }
 
     fun begin(ctx: Context) {
@@ -268,8 +292,13 @@ object CastSession {
     }
     private fun transportNow(): String? = runCatching { tag(avt("GetTransportInfo"), "CurrentTransportState") }.getOrNull()
 
+    /** Ends the session if the renderer stays idle (not playing, e.g. paused / stopped / unreachable) this long. */
+    private const val IDLE_TIMEOUT_MS = 10 * 60_000L
+    private var lastActiveAt = 0L
+
     private suspend fun poll() {
         var tick = 0
+        lastActiveAt = System.currentTimeMillis()
         while (scope.isActive && active.value) {
             runCatching {
                 val st = transportNow()
@@ -282,6 +311,11 @@ object CastSession {
                     rc("GetMute", listOf("Channel" to "Master"))?.let { tag(it, "CurrentMute")?.let { m -> muted.value = m == "1" || m.equals("true", true) } }
                 }
                 if (st == "PLAYING") { sawPlaying = true; stoppedPolls = 0 }
+                val now = System.currentTimeMillis()
+                // images are shown "stopped" by many renderers, so a slideshow counts as active
+                val slideshow = current?.kind == MediaKind.IMAGE && queue.value.size > 1 && slideshowSec.value > 0 && userPlaying
+                if (st == "PLAYING" || st == "TRANSITIONING" || slideshow || busy.value) lastActiveAt = now
+                else if (now - lastActiveAt > IDLE_TIMEOUT_MS) { end(); return }
                 val item = current
                 if (!busy.value && item != null && item.kind != MediaKind.IMAGE && sawPlaying && (st == "STOPPED" || st == "NO_MEDIA_PRESENT")) {
                     if (++stoppedPolls >= 2) { if (index.value < queue.value.lastIndex) launch { load(index.value + 1) } else end() }
@@ -311,7 +345,8 @@ object CastSession {
 
     /** User tapped Stop: stop the renderer, the server and the service. */
     fun stop() { scope.launch { runCatching { avt("Stop") } }; end() }
-    private fun end() {
+    /** Ends the session (renderer stopped by the user, idle timeout, or the service destroyed). */
+    fun end() {
         active.value = false; poller?.cancel(); poller = null; transport.value = "STOPPED"
         MediaServer.stop(); onEnded()
     }

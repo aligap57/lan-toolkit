@@ -72,9 +72,10 @@ fun CastPickerDialog(items: List<CastItem>, start: Int = 0, onDismiss: () -> Uni
         }
         searching = false
     }
+    val notifGate = com.aligap.lantoolkit.ui.rememberNotificationGate()
     fun pick(d: CastDevice) {
         if (NetInfo.snapshot(ctx).ip == null) { toast(ctx, ctx.getString(R.string.cast_need_wifi)); return }
-        CastService.start(ctx, d, items, start); onDismiss(); nav.tool("playon")
+        notifGate { CastService.start(ctx, d, items, start); onDismiss(); nav.tool("playon") }
     }
     val list = buildList {
         val lastLive = last?.let { l -> found.firstOrNull { it.location == l.location || (it.ip == l.ip && it.name == l.name) } }

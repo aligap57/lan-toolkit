@@ -67,7 +67,16 @@ class CastService : Service() {
         stopForeground(STOP_FOREGROUND_REMOVE); stopSelf()
     }
 
-    override fun onDestroy() { scope.cancel(); runCatching { wifiLock?.release() }; runCatching { wake?.release() }; super.onDestroy() }
+    /** App swiped away from recents: stop casting and release the locks. */
+    override fun onTaskRemoved(rootIntent: Intent?) { if (CastSession.active.value) CastSession.stop(); shutdown(); super.onTaskRemoved(rootIntent) }
+
+    override fun onDestroy() {
+        CastSession.onEnded = {}
+        if (CastSession.active.value) CastSession.end()   // also stops the 1 s SOAP poller and the media server
+        CastSession.startPendingIfAny()
+        scope.cancel(); runCatching { wifiLock?.release() }; runCatching { wake?.release() }; wifiLock = null; wake = null
+        super.onDestroy()
+    }
 
     private fun pi(action: String, code: Int) = PendingIntent.getService(this, code, Intent(this, CastService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
@@ -91,8 +100,8 @@ class CastService : Service() {
         const val CH = "cast"; const val NID = 4242
         const val A_PLAY = "cast.play"; const val A_NEXT = "cast.next"; const val A_PREV = "cast.prev"; const val A_STOP = "cast.stop"
         fun start(ctx: Context, d: CastDevice, items: List<CastItem>, startIndex: Int) {
-            CastSession.prepare(ctx, d, items, startIndex)
-            ContextCompat.startForegroundService(ctx, Intent(ctx, CastService::class.java))
+            CastSession.prepare(ctx, d, items, startIndex)   // a running session is ended first and the new one waits for onDestroy
+            runCatching { ContextCompat.startForegroundService(ctx, Intent(ctx, CastService::class.java)) }
         }
     }
 }

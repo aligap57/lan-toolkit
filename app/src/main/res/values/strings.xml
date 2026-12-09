@@ -554,4 +554,13 @@
     <string name="dev_online">Online</string>
     <string name="dev_offline">Offline</string>
     <string name="dev_checking">Checking…</string>
+    <string name="notif_perm_title">Allow notifications?</string>
+    <string name="notif_perm_text">LAN Toolkit uses notifications for background transfers, Play on device, the share server, Watcher alerts and new-device alerts.</string>
+    <string name="notif_perm_allow">Allow</string>
+    <string name="notif_perm_later">Not now</string>
+    <string name="set_notifications">Notifications</string>
+    <string name="set_enable_notifications">Enable notifications</string>
+    <string name="set_enable_notifications_sub">Notifications are off. Tap to open notification settings.</string>
+    <string name="share_channel">Share server</string>
+    <string name="share_notif_title">Share server running</string>
 </resources>

@@ -215,6 +215,8 @@ object Servers {
     var ftp: MiniFtpServer? = null
     var ftpPort = 2121
     val log = androidx.compose.runtime.mutableStateOf("")
+    /** Bumped when a server starts/stops outside the screen (notification Stop). */
+    val changed = androidx.compose.runtime.mutableStateOf(0)
     fun l(s: String) { log.value = (log.value + s + "\n").takeLast(6000) }
 }
 
@@ -223,14 +225,16 @@ fun ShareServerScreen(@Suppress("UNUSED_PARAMETER") args: ToolArgs) {
     val nav = LocalNav.current
     val ctx = LocalContext.current
     val ip = remember { NetInfo.snapshot(ctx).ip ?: localIpFor() ?: "?" }
-    var httpOn by remember { mutableStateOf(Servers.http != null) }
-    var ftpOn by remember { mutableStateOf(Servers.ftp != null) }
+    val serverTick by Servers.changed
+    val httpOn = serverTick.let { Servers.http != null }
+    val ftpOn = Servers.ftp != null
     var upload by remember { mutableStateOf(true) }
     var ftpUser by remember { mutableStateOf("") }
     var ftpPass by remember { mutableStateOf("") }
     var refresh by remember { mutableStateOf(0) }
     val log by Servers.log
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> uris.forEach { Shares.add(ctx, it) }; refresh++ }
+    val notifGate = com.aligap.lantoolkit.ui.rememberNotificationGate()
     ToolScaffold(stringResource(R.string.t_share), nav::back) {
         SectionTitle(stringResource(R.string.shared_files, Shares.files.size + refresh * 0))
         ButtonRow { MetalButton(stringResource(R.string.add_files), { picker.launch(arrayOf("*/*")) }, icon = Icons.Filled.Add); if (Shares.files.isNotEmpty()) MetalOutlinedButton(stringResource(R.string.clear), { Shares.files.clear(); refresh++ }) }
@@ -239,9 +243,7 @@ fun ShareServerScreen(@Suppress("UNUSED_PARAMETER") args: ToolArgs) {
         SectionTitle("HTTP")
         MetalCard(Modifier.fillMaxWidth()) {
             SwitchRow(stringResource(R.string.http_server), httpOn, { on ->
-                if (on) runCatching { ShareHttpServer(ctx, Servers.httpPort, upload) { Servers.l(it) }.also { it.start(fi.iki.elonen.NanoHTTPD.SOCKET_READ_TIMEOUT, false); Servers.http = it } }
-                    .onSuccess { httpOn = true; Servers.l("HTTP server on http://$ip:${Servers.httpPort}/") }.onFailure { Servers.l("HTTP error: ${it.message}") }
-                else { Servers.http?.stop(); Servers.http = null; httpOn = false }
+                if (on) notifGate { com.aligap.lantoolkit.data.ShareService.startHttp(ctx, upload) } else com.aligap.lantoolkit.data.ShareService.stopHttp(ctx)
             }, "http://$ip:${Servers.httpPort}/")
             SwitchRow(stringResource(R.string.allow_upload), upload, { upload = it }, stringResource(R.string.allow_upload_sub))
             if (httpOn) MetalOutlinedButton(stringResource(R.string.copy_link), { copy(ctx, "http://$ip:${Servers.httpPort}/") }, icon = Icons.Filled.ContentCopy)
@@ -250,9 +252,7 @@ fun ShareServerScreen(@Suppress("UNUSED_PARAMETER") args: ToolArgs) {
         MetalCard(Modifier.fillMaxWidth()) {
             if (!ftpOn) { Field(ftpUser, { ftpUser = it }, stringResource(R.string.username), placeholder = stringResource(R.string.blank_anonymous)); Field(ftpPass, { ftpPass = it }, stringResource(R.string.password), password = true) }
             SwitchRow(stringResource(R.string.ftp_server), ftpOn, { on ->
-                if (on) runCatching { MiniFtpServer(ctx, Servers.ftpPort, ftpUser, ftpPass) { Servers.l(it) }.also { it.start(); Servers.ftp = it } }
-                    .onSuccess { ftpOn = true; Servers.l("FTP server on ftp://$ip:${Servers.ftpPort}/ (passive)") }.onFailure { Servers.l("FTP error: ${it.message}") }
-                else { Servers.ftp?.stop(); Servers.ftp = null; ftpOn = false }
+                if (on) notifGate { com.aligap.lantoolkit.data.ShareService.startFtp(ctx, ftpUser, ftpPass) } else com.aligap.lantoolkit.data.ShareService.stopFtp(ctx)
             }, "ftp://$ip:${Servers.ftpPort}/")
         }
         Note(stringResource(R.string.share_note))

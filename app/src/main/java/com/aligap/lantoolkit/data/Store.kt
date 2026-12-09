@@ -182,7 +182,13 @@ class MonitorWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         val net = NetInfo.snapshot(ctx)
         if (net.transport != "Wi-Fi" && net.transport != "Ethernet") return Result.success()
         val ip = net.ip ?: return Result.success()
-        val list = runCatching { LanScanner.scan(ctx, Ip.hosts(ip, net.prefix), 600) { _, _ -> } }.getOrElse { return Result.retry() }
+        // Battery: most background runs use the light scan (no multicast discovery / reverse lookups). Every 4th run, and the first run
+        // on a different Wi-Fi network, does the full scan so names/vendors stay up to date.
+        val netId = net.bssid ?: net.ssid ?: ip
+        val runs = Prefs.int(ctx, "monitor_runs", 0)
+        val light = runs % 4 != 3 && Prefs.get(ctx, "monitor_net", "") == netId
+        Prefs.putInt(ctx, "monitor_runs", runs + 1); Prefs.put(ctx, "monitor_net", netId)
+        val list = runCatching { LanScanner.scan(ctx, Ip.hosts(ip, net.prefix), 600, light = light) { _, _ -> } }.getOrElse { return Result.retry() }
         val fresh = Inventory.merge(ctx, list)
         if (fresh.isNotEmpty()) Notify.show(ctx, 1001, ctx.getString(R.string.notif_new_device_title, fresh.size),
             fresh.joinToString("\n") { "${it.name} · ${it.ip}${it.vendor?.let { v -> " · $v" } ?: ""}" })

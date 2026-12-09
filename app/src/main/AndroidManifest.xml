@@ -67,12 +67,18 @@
 
         <service
             android:name=".data.TransferService"
+            android:stopWithTask="true"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
         <service
             android:name=".data.CastService"
+            android:stopWithTask="true"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <service
+            android:name=".data.ShareService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <service
             android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"

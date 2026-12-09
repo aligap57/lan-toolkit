@@ -210,6 +210,9 @@ class TransferService : Service() {
             .addAction(0, getString(R.string.cancel), cancel).build()
     }
 
+    /** App swiped away from recents: cancel running copies. */
+    override fun onTaskRemoved(rootIntent: Intent?) { Transfers.cancelAll(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); super.onTaskRemoved(rootIntent) }
+
     override fun onDestroy() { scope.cancel(); super.onDestroy() }
 
     companion object {

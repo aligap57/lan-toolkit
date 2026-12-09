@@ -78,8 +78,10 @@ fun HomeScreen() {
     var pub by remember { mutableStateOf<Map<String, String>?>(null) }
     val devices by ScanState.devices.collectAsState()
     val alerts by Inventory.alerts.collectAsState()
-    LaunchedEffect(Unit) {
-        Inventory.load(ctx)
+    val appVisible by com.aligap.lantoolkit.ui.rememberAppInForeground()
+    LaunchedEffect(Unit) { Inventory.load(ctx) }
+    LaunchedEffect(appVisible) {
+        if (!appVisible) return@LaunchedEffect
         while (true) { net = withContext(Dispatchers.IO) { NetInfo.snapshot(ctx) }; delay(3000) }
     }
     LaunchedEffect(net.connected) { pub = runCatching { NetInfo.publicIp() }.getOrNull() }
@@ -196,6 +198,7 @@ fun Modifier.horizontalScrollCompat() = this.horizontalScroll(androidx.compose.f
 
 @Composable
 fun DevicesScreen(standalone: Boolean = false) {
+    DisposableEffect(Unit) { onDispose { ScanState.stop() } }
     val nav = LocalNav.current
     val body: @Composable ColumnScope.() -> Unit = { DevicesContent() }
     if (standalone) ToolScaffold(stringResource(R.string.t_scan), nav::back, content = body) else TopLevelScaffold(stringResource(R.string.nav_devices), content = body)
@@ -315,6 +318,7 @@ fun DeviceDetailScreen(ip: String) {
 
 @Composable
 fun SecurityScreen(standalone: Boolean = false) {
+    DisposableEffect(Unit) { onDispose { ScanState.stop() } }
     val nav = LocalNav.current
     val body: @Composable ColumnScope.() -> Unit = { SecurityContent() }
     if (standalone) ToolScaffold(stringResource(R.string.t_monitor), nav::back, content = body) else TopLevelScaffold(stringResource(R.string.nav_security), content = body)
@@ -329,12 +333,12 @@ fun ColumnScope.SecurityContent() {
     val progress by ScanState.progress.collectAsState()
     var monitor by remember { mutableStateOf(Prefs.bool(ctx, "monitor", false)) }
     var interval by remember { mutableStateOf(Prefs.int(ctx, "monitor_min", 30)) }
-    val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val monitorGate = com.aligap.lantoolkit.ui.rememberNotificationGate()
     LaunchedEffect(Unit) { Inventory.load(ctx) }
     MetalCard(Modifier.fillMaxWidth()) {
         SwitchRow(stringResource(R.string.sec_monitor), monitor, { on ->
             monitor = on; Prefs.putBool(ctx, "monitor", on)
-            if (on) { if (Build.VERSION.SDK_INT >= 33) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS); MonitorWorker.schedule(ctx, interval) } else MonitorWorker.cancel(ctx)
+            if (on) { monitorGate { MonitorWorker.schedule(ctx, interval) } } else MonitorWorker.cancel(ctx)
         }, stringResource(R.string.sec_monitor_desc))
         Dropdown(stringResource(R.string.sec_interval), listOf(15, 30, 60, 180, 360), interval, { interval = it; Prefs.putInt(ctx, "monitor_min", it); if (monitor) MonitorWorker.schedule(ctx, it) }, { "$it min" })
         ButtonRow {
@@ -444,6 +448,7 @@ fun SettingsScreen() {
             Dropdown(stringResource(R.string.set_timeout), listOf(300, 500, 700, 1000, 1500, 2500), timeout, { timeout = it; Prefs.putInt(ctx, "timeout", it) }, { "$it ms" })
             Note(stringResource(R.string.set_timeout_note))
         }
+        NotificationSettingsEntry()
         SectionTitle(stringResource(R.string.set_about))
         MetalCard(Modifier.fillMaxWidth()) {
             KeyValue(stringResource(R.string.version), BuildConfig.VERSION_NAME)
@@ -452,6 +457,30 @@ fun SettingsScreen() {
             KeyValue(stringResource(R.string.device), "${Build.MANUFACTURER} ${Build.MODEL}")
             VGap(); Note(stringResource(R.string.set_limits))
             Note("Open source libraries: dnsjava, JSch (mwiede), Apache Commons Net, jcifs-ng, Eclipse Paho MQTT, NanoHTTPD, OkHttp, AndroidX Media3, Vazirmatn font (OFL), IEEE OUI database.")
+        }
+    }
+}
+
+/** Settings entry shown while notifications are off (Android 13+ permission or the user disabled them): opens the app's notification settings. */
+@Composable
+fun NotificationSettingsEntry() {
+    val ctx = LocalContext.current
+    var enabled by remember { mutableStateOf(com.aligap.lantoolkit.ui.NotifPermission.granted(ctx)) }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) enabled = com.aligap.lantoolkit.ui.NotifPermission.granted(ctx) }
+        owner.lifecycle.addObserver(obs); onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    if (enabled) return
+    SectionTitle(stringResource(R.string.set_notifications))
+    MetalCard(Modifier.fillMaxWidth(), onClick = { com.aligap.lantoolkit.ui.NotifPermission.openSettings(ctx) }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(Icons.Filled.NotificationsOff, size = 38.dp); Gap(12.dp)
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.set_enable_notifications), style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.set_enable_notifications_sub), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.Filled.ChevronRight, null, tint = Mtf.Highlight)
         }
     }
 }

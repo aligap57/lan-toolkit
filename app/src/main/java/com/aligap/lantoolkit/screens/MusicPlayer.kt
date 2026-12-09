@@ -87,7 +87,11 @@ fun MusicPlayer(files: List<File>, start: Int, onClose: () -> Unit) {
     var pos by remember { mutableLongStateOf(0L) }
     var dur by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(true) }
-    LaunchedEffect(player) { while (true) { pos = player.currentPosition; dur = player.duration.coerceAtLeast(0); playing = player.isPlaying; delay(if (playing) 50 else 250) } }
+    val appVisible by com.aligap.lantoolkit.ui.rememberAppInForeground()
+    LaunchedEffect(player, appVisible) {
+        if (!appVisible) return@LaunchedEffect
+        while (true) { pos = player.currentPosition; dur = player.duration.coerceAtLeast(0); playing = player.isPlaying; delay(250) }
+    }
     var showLyrics by remember { mutableStateOf(true) }
     var seekDrag by remember { mutableStateOf<Float?>(null) }
 

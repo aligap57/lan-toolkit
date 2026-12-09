@@ -503,7 +503,7 @@ object LanScanner {
     val PROBE_PORTS = intArrayOf(80, 443, 22, 445, 139, 62078, 8080, 554, 53, 5353, 7000, 8008, 9100, 3389, 5555, 1883)
 
     /** Ping + TCP sweep, then enrich with NetBIOS, mDNS, SSDP, reverse DNS, ARP (when readable) and OUI vendors. */
-    suspend fun scan(ctx: Context, hosts: List<String>, timeoutMs: Int = 700, onProgress: (Float, List<Device>) -> Unit): List<Device> = coroutineScope {
+    suspend fun scan(ctx: Context, hosts: List<String>, timeoutMs: Int = 700, light: Boolean = false, onProgress: (Float, List<Device>) -> Unit): List<Device> = coroutineScope {
         val net = NetInfo.snapshot(ctx)
         val found = ConcurrentHashMap<String, Device>()
         fun dev(ip: String) = found.getOrPut(ip) { Device(ip) }
@@ -511,9 +511,10 @@ object LanScanner {
         var done = 0
         val total = hosts.size.coerceAtLeast(1)
         // NetBIOS/mDNS/SSDP in parallel with the sweep.
-        val nb = async(Dispatchers.IO) { runCatching { NetBios.scan(hosts) }.getOrDefault(emptyList()) }
-        val md = async(Dispatchers.IO) { runCatching { Mdns.browseAll(ctx, 2000) }.getOrDefault(emptyList()) }
-        val ss = async(Dispatchers.IO) { runCatching { Ssdp.search(ctx, waitMs = 3000) }.getOrDefault(emptyList()) }
+        // light (background monitor): skip the NetBIOS / mDNS / SSDP discovery and reverse lookups, which use multicast and extra radio time
+        val nb = async(Dispatchers.IO) { if (light) emptyList() else runCatching { NetBios.scan(hosts) }.getOrDefault(emptyList()) }
+        val md = async(Dispatchers.IO) { if (light) emptyList() else runCatching { Mdns.browseAll(ctx, 2000) }.getOrDefault(emptyList()) }
+        val ss = async(Dispatchers.IO) { if (light) emptyList() else runCatching { Ssdp.search(ctx, waitMs = 3000) }.getOrDefault(emptyList()) }
         hosts.map { ip ->
             async(Dispatchers.IO) {
                 sem.withPermit {
@@ -540,7 +541,7 @@ object LanScanner {
         for ((ip, mac) in arp) if (found.containsKey(ip) || ip in hosts) dev(ip).apply { this.mac = mac; sources += "ARP" }
         net.ip?.let { dev(it).apply { isSelf = true; hostname = android.os.Build.MODEL; sources += "This device" } }
         net.gateway?.let { dev(it).apply { isGateway = true; if (sources.isEmpty()) sources += "Gateway" } }
-        val rev = runCatching { Mdns.reverseMany(ctx, found.keys.toList(), 1500) }.getOrDefault(emptyMap())
+        val rev = if (light) emptyMap() else runCatching { Mdns.reverseMany(ctx, found.keys.toList(), 1500) }.getOrDefault(emptyMap())
         found.values.map { d ->
             async(Dispatchers.IO) {
                 sem.withPermit {
