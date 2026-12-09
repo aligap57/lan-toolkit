@@ -430,4 +430,13 @@
     <string name="fm_v_small_detail">جزئیات کوچک</string>
     <string name="fm_v_modified">تغییر</string>
     <string name="fm_per_folder">حفظ چینش برای هر پوشه</string>
+    <string name="fm_saved_devices">دستگاه‌های ذخیره‌شده</string>
+    <string name="fm_saved_devices_hint">برای اتصال لمس کنید. برای ویرایش یا حذف به چپ بکشید یا نگه دارید. رمزها با Android Keystore رمزنگاری می‌شوند.</string>
+    <string name="fm_device_removed">%1$s حذف شد</string>
+    <string name="fm_undo">برگرداندن</string>
+    <string name="fm_device_delete_q">«%1$s» از دستگاه‌های ذخیره‌شده حذف شود؟</string>
+    <string name="fm_edit">ویرایش</string>
+    <string name="fm_edit_device">ویرایش دستگاه</string>
+    <string name="fm_display_name">نام نمایشی</string>
+    <string name="fm_no_saved_devices">هنوز دستگاهی ذخیره نشده. دستگاه‌هایی که بهشان وصل می‌شوید خودکار اینجا ذخیره می‌شوند.</string>
 </resources>

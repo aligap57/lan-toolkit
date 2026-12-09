@@ -181,6 +181,10 @@ S = {
 "fm_v_large_list": ("Large List", "لیست بزرگ"), "fm_v_medium_list": ("Medium List", "لیست متوسط"), "fm_v_small_list": ("Small List", "لیست کوچک"),
 "fm_v_large_detail": ("Large Detail", "جزئیات بزرگ"), "fm_v_medium_detail": ("Medium Detail", "جزئیات متوسط"), "fm_v_small_detail": ("Small Detail", "جزئیات کوچک"),
 "fm_v_modified": ("Modified", "تغییر"), "fm_per_folder": ("Remember layout for each folder", "حفظ چینش برای هر پوشه"),
+"fm_saved_devices": ("Saved devices", "دستگاه‌های ذخیره‌شده"), "fm_saved_devices_hint": ("Tap to connect. Swipe left or long-press to edit or delete. Passwords are encrypted with the Android Keystore.", "برای اتصال لمس کنید. برای ویرایش یا حذف به چپ بکشید یا نگه دارید. رمزها با Android Keystore رمزنگاری می‌شوند."),
+"fm_device_removed": ("%1$s removed", "%1$s حذف شد"), "fm_undo": ("Undo", "برگرداندن"), "fm_device_delete_q": ("Remove “%1$s” from saved devices?", "«%1$s» از دستگاه‌های ذخیره‌شده حذف شود؟"),
+"fm_edit": ("Edit", "ویرایش"), "fm_edit_device": ("Edit device", "ویرایش دستگاه"), "fm_display_name": ("Display name", "نام نمایشی"),
+"fm_no_saved_devices": ("No saved devices yet. Devices you connect to are saved here automatically.", "هنوز دستگاهی ذخیره نشده. دستگاه‌هایی که بهشان وصل می‌شوید خودکار اینجا ذخیره می‌شوند."),
 }
 
 def esc(s):

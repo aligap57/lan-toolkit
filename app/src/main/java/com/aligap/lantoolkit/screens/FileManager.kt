@@ -14,6 +14,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -36,8 +38,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -86,6 +86,23 @@ fun isTextFile(name: String) = name.substringAfterLast('.', "").lowercase() in T
 fun isImage(name: String) = mimeOf(name).startsWith("image/")
 fun isMedia(name: String) = mimeOf(name).let { it.startsWith("video/") || it.startsWith("audio/") } || name.lowercase().endsWith(".mkv")
 
+/** One global view mode + sort for both panes (Phone and Remote, every protocol). */
+object FmViewPrefs {
+    var view by mutableStateOf(FmView.MEDIUM_LIST)
+    var sort by mutableStateOf(FmSort.NAME)
+    var asc by mutableStateOf(true)
+    private var loaded = false
+    fun load(ctx: Context) {
+        if (loaded) return; loaded = true
+        // migrate 1.1.x per-pane settings: take the Phone pane's values
+        val v = Prefs.get(ctx, "fm_view", Prefs.get(ctx, "fm_local_view", ""))
+        view = parseView(v, if (Prefs.bool(ctx, "fm_grid", false)) FmView.MEDIUM_ICON else FmView.MEDIUM_LIST)
+        sort = runCatching { FmSort.valueOf(Prefs.get(ctx, "fm_sort_g", Prefs.get(ctx, "fm_local_sort", Prefs.get(ctx, "fm_sort", "NAME")))) }.getOrDefault(FmSort.NAME)
+        asc = Prefs.bool(ctx, "fm_asc_g", Prefs.bool(ctx, "fm_local_asc", Prefs.bool(ctx, "fm_asc", true)))
+    }
+    fun save(ctx: Context) { Prefs.put(ctx, "fm_view", view.name); Prefs.put(ctx, "fm_sort_g", sort.name); Prefs.putBool(ctx, "fm_asc_g", asc) }
+}
+
 class PaneState(private val ctx: Context, private val scope: CoroutineScope, val isLocal: Boolean) {
     var spec by mutableStateOf<ConnSpec?>(null)
     var fs by mutableStateOf<RemoteFs?>(null)
@@ -95,13 +112,16 @@ class PaneState(private val ctx: Context, private val scope: CoroutineScope, val
     var error by mutableStateOf<String?>(null)
     var status by mutableStateOf<String?>(null)
     var selection by mutableStateOf<Set<String>>(emptySet())
-    var sort by mutableStateOf(runCatching { FmSort.valueOf(Prefs.get(ctx, (if (isLocal) "fm_local" else "fm_remote") + "_sort", Prefs.get(ctx, "fm_sort", "NAME"))) }.getOrDefault(FmSort.NAME))
-    var asc by mutableStateOf(Prefs.bool(ctx, (if (isLocal) "fm_local" else "fm_remote") + "_asc", Prefs.bool(ctx, "fm_asc", true)))
-    private val pp get() = if (isLocal) "fm_local" else "fm_remote"
-    var view by mutableStateOf(parseView(Prefs.get(ctx, (if (isLocal) "fm_local" else "fm_remote") + "_view", ""), if (Prefs.bool(ctx, "fm_grid", false)) FmView.MEDIUM_ICON else FmView.MEDIUM_LIST))
+    var sort: FmSort
+        get() = FmViewPrefs.sort
+        set(v) { FmViewPrefs.sort = v }
+    var asc: Boolean
+        get() = FmViewPrefs.asc
+        set(v) { FmViewPrefs.asc = v }
+    var view: FmView
+        get() = FmViewPrefs.view
+        set(v) { FmViewPrefs.view = v }
     val grid get() = view.icon
-    private val folderViews = LinkedHashMap<String, String>()   // path -> view|sort|asc, when per-folder memory is on
-    private var folderPrefsLoaded = false
     var showHidden by mutableStateOf(Prefs.bool(ctx, "fm_hidden", false))
     var filter by mutableStateOf("")
     var filtering by mutableStateOf(false)
@@ -116,32 +136,7 @@ class PaneState(private val ctx: Context, private val scope: CoroutineScope, val
     val label: String get() = if (isLocal) ctx.getString(R.string.fm_phone) else spec?.label ?: ctx.getString(R.string.fm_remote)
     val selectedFiles: List<RFile> get() = (results ?: files).filter { it.path in selection }
 
-    var perFolder by mutableStateOf(Prefs.bool(ctx, "fm_per_folder", false))
-
-    fun savePrefs() {
-        Prefs.put(ctx, pp + "_sort", sort.name); Prefs.putBool(ctx, pp + "_asc", asc); Prefs.put(ctx, pp + "_view", view.name)
-        Prefs.putBool(ctx, "fm_hidden", showHidden); Prefs.putBool(ctx, "fm_per_folder", perFolder)
-        if (perFolder && path.isNotEmpty()) { folderViews[path] = "${view.name}|${sort.name}|${asc}"; saveFolderViews() }
-    }
-
-    private fun loadFolderViews() {
-        if (folderPrefsLoaded) return; folderPrefsLoaded = true
-        runCatching { org.json.JSONObject(Prefs.get(ctx, pp + "_folders", "{}")).let { o -> o.keys().forEach { k -> folderViews[k] = o.getString(k) } } }
-    }
-    private fun saveFolderViews() {
-        while (folderViews.size > 300) folderViews.remove(folderViews.keys.first())
-        Prefs.put(ctx, pp + "_folders", org.json.JSONObject().also { o -> folderViews.forEach { (k, v) -> o.put(k, v) } }.toString())
-    }
-
-    /** Applies the remembered layout of [path] or the pane default. */
-    fun applyFolderPrefs(path: String) {
-        loadFolderViews()
-        val v = if (perFolder) folderViews[path] else null
-        val parts = (v ?: "${Prefs.get(ctx, pp + "_view", view.name)}|${Prefs.get(ctx, pp + "_sort", sort.name)}|${Prefs.bool(ctx, pp + "_asc", asc)}").split("|")
-        view = parseView(parts.getOrElse(0) { "" }, view)
-        sort = runCatching { FmSort.valueOf(parts.getOrElse(1) { "" }) }.getOrDefault(sort)
-        asc = parts.getOrElse(2) { "true" } == "true"
-    }
+    fun savePrefs() { FmViewPrefs.save(ctx); Prefs.putBool(ctx, "fm_hidden", showHidden) }
 
     // detail view: number of items inside folders, loaded lazily
     val childCounts = mutableStateMapOf<String, Int>()
@@ -165,7 +160,11 @@ class PaneState(private val ctx: Context, private val scope: CoroutineScope, val
             FmSort.DATE -> compareBy<RFile> { it.modified }.thenBy { it.name.lowercase() }
             FmSort.TYPE -> compareBy<RFile> { it.ext }.thenBy { it.name.lowercase() }
         }
-        return l.sortedWith(compareBy<RFile> { !it.dir }.then(if (asc) c else c.reversed()))
+        val sorted = l.sortedWith(compareBy<RFile> { !it.dir }.then(if (asc) c else c.reversed()))
+        // internal storage root: DCIM, Download, Music pinned on top (ES File Explorer style), whatever the sort
+        if (!isLocal || results != null || java.io.File(path).absolutePath != java.io.File(android.os.Environment.getExternalStorageDirectory().absolutePath).absolutePath) return sorted
+        val pinned = PINNED_ROOT_FOLDERS.mapNotNull { n -> sorted.firstOrNull { it.dir && it.name == n } }
+        return pinned + sorted.filter { f -> pinned.none { it.path == f.path } }
     }
 
     /** Runs [block] on IO with this pane's connection (serialised: FTP/SFTP clients aren't thread-safe). */
@@ -194,14 +193,13 @@ class PaneState(private val ctx: Context, private val scope: CoroutineScope, val
                 }
                 val old = fs; if (old != null) Thread { runCatching { old.close() } }.start()
                 fs = f; spec = s; path = p; files = list; selection = emptySet(); results = null; filter = ""
-                applyFolderPrefs(p)
-                if (!isLocal && save) FmStore.saveServer(ctx, s)
+                if (!isLocal) FmStore.saveServer(ctx, s)
             } catch (e: CancellationException) { throw e } catch (e: Throwable) { error = (e.message ?: e.javaClass.simpleName).take(300) }
             finally { loading = false }
         }
     }
 
-    fun open(p: String) = io { f -> val l = f.list(p); withContext(Dispatchers.Main) { files = l; path = p; applyFolderPrefs(p); selection = emptySet(); results = null; filter = ""; filtering = false } }
+    fun open(p: String) = io { f -> val l = f.list(p); withContext(Dispatchers.Main) { files = l; path = p; selection = emptySet(); results = null; filter = ""; filtering = false } }
     fun refresh() { if (fs != null && results == null) io { f -> val l = f.list(path); withContext(Dispatchers.Main) { files = l; selection = selection.filter { s -> l.any { it.path == s } }.toSet() } } }
     fun up(): Boolean { val p = fs?.parent(path) ?: return false; open(p); return true }
     fun disconnect() { val old = fs; fs = null; spec = null; files = emptyList(); selection = emptySet(); results = null; if (old != null) Thread { runCatching { old.close() } }.start() }
@@ -251,6 +249,7 @@ sealed interface FmDialog {
     data object Storage : FmDialog
     data object Recent : FmDialog
     data object Favorites : FmDialog
+    data object SavedDevices : FmDialog
 }
 
 class FmController(val ctx: Context, val scope: CoroutineScope) {
@@ -366,6 +365,7 @@ fun FileManagerScreen(args: ToolArgs, proto: String? = null) {
     val nav = LocalNav.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    FmViewPrefs.load(ctx)
     val c = remember { FmController(ctx, scope) }
     val local = c.local; val remote = c.remote
     LaunchedEffect(Unit) {
@@ -396,6 +396,7 @@ fun FileManagerScreen(args: ToolArgs, proto: String? = null) {
 
     val jobs by Transfers.jobs.collectAsState()
     ToolScaffold(stringResource(R.string.t_filemanager), nav::back, scroll = false, actions = {
+        IconButton({ c.dialog = FmDialog.SavedDevices }) { Icon(Icons.Filled.Dns, stringResource(R.string.fm_saved_devices)) }
         IconButton({ c.dialog = FmDialog.Favorites }) { Icon(Icons.Filled.Star, stringResource(R.string.fm_favorites)) }
         IconButton({ nav.tool("transfers") }) {
             BadgedBox(badge = { val n = jobs.count { it.progress.value.state == TState.RUNNING || it.progress.value.state == TState.QUEUED }; if (n > 0) Badge { Text("$n") } }) {
@@ -404,6 +405,7 @@ fun FileManagerScreen(args: ToolArgs, proto: String? = null) {
         }
     }) {
         if (!wide) PaneTabs(pager.currentPage + pager.currentPageOffsetFraction, local.label, remote.label) { scope.launch { pager.animateScrollToPage(it) } }
+        if (!wide) FixedPaneControls(c, active)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (wide) Row(Modifier.fillMaxSize()) {
                 listOf(local, remote).forEachIndexed { i, p ->
@@ -411,35 +413,9 @@ fun FileManagerScreen(args: ToolArgs, proto: String? = null) {
                         .border(1.dp, if (activeWide == i) Mtf.Accent.copy(alpha = 0.7f) else Color(0xFF222428), RoundedCornerShape(16.dp))
                         .pointerTap { activeWide = i }.padding(6.dp)) { Pane(c, p) }
                 }
-            } else HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
-                BoxWithConstraints(Modifier.fillMaxSize().zIndex(page.toFloat())) {
-                  val wPx = constraints.maxWidth.toFloat()
-                  val shape = RoundedCornerShape(22.dp)
-                  Box(Modifier.fillMaxSize().graphicsLayer {
-                    // card-deck transition. The pager itself moves pages by -o*width; the lower card (Phone) is pinned in place
-                    // (cancels that move), shrinks and dims while the upper card (Remote) slides over it from the right.
-                    val o = ((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
-                    if (page == 0) {
-                        val back = o.coerceAtLeast(0f)
-                        translationX = o * wPx - back * 0.05f * wPx
-                        val k = 1f - 0.08f * back
-                        scaleX = k; scaleY = k
-                    } else {
-                        shadowElevation = 28.dp.toPx()
-                    }
-                    this.shape = shape
-                    clip = true
-                  }) {
-                    Box(Modifier.fillMaxSize().clip(shape).background(Color.Black)
-                        .border(1.dp, Brush.verticalGradient(listOf(Color(0xFF5E646C), Color(0xFF1C1E22))), shape).padding(6.dp)) {
-                        Pane(c, if (page == 0) local else remote)
-                    }
-                    if (page == 0) {
-                        val back = { ((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(0f, 1f) }
-                        Box(Modifier.fillMaxSize().clip(shape).graphicsLayer { alpha = 0.6f * back() }.background(Color.Black))
-                    }
-                  }
-                }
+            } else HorizontalPager(pager, Modifier.fillMaxSize(), pageSpacing = 12.dp) { page ->
+                // plain slide/push: pages sit side by side and move together; no overlap, scale or dimming
+                Box(Modifier.fillMaxSize()) { Pane(c, if (page == 0) local else remote, showToolbar = false) }
             }
         }
         ClipboardBar(c, active)
@@ -452,6 +428,15 @@ fun FileManagerScreen(args: ToolArgs, proto: String? = null) {
 }
 
 private fun Modifier.pointerTap(onTap: () -> Unit) = this.then(Modifier.clickable(interactionSource = null, indication = null, onClick = onTap))
+
+/** Fixed controls above the sliding pages (narrow screens): the active pane's toolbar / selection bar and its search row. */
+@Composable
+private fun FixedPaneControls(c: FmController, p: PaneState) {
+    if (p.fs == null) return
+    val visible by remember(p) { derivedStateOf { p.visible() } }
+    if (p.selection.isNotEmpty()) SelectionBar(c, p, visible) else PaneToolbar(c, p)
+    if (p.filtering || p.results != null) SearchRow(p)
+}
 
 @Composable
 private fun PaneTabs(pos: Float, left: String, right: String, onTab: (Int) -> Unit) {
@@ -506,22 +491,22 @@ fun fmtDuration(s: Long) = if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60
 // ---------------------------------------------------------------- one pane
 
 @Composable
-private fun Pane(c: FmController, p: PaneState) {
+private fun Pane(c: FmController, p: PaneState, showToolbar: Boolean = true) {
     // Permission banner, toolbar, breadcrumb and list are stacked vertically, in that order.
     Column(Modifier.fillMaxSize()) {
         if (p.isLocal) StorageBanner(c, p)
         if (p.fs == null) { if (p.isLocal) { if (p.loading) Progress(null); ErrorText(p.error) } else ConnectForm(c, p) }
-        else Box(Modifier.weight(1f).fillMaxWidth()) { PaneBody(c, p) }
+        else Box(Modifier.weight(1f).fillMaxWidth()) { PaneBody(c, p, showToolbar) }
     }
 }
 
 @Composable
-private fun PaneBody(c: FmController, p: PaneState) {
+private fun PaneBody(c: FmController, p: PaneState, showToolbar: Boolean = true) {
     val visible by remember(p) { derivedStateOf { p.visible() } }
     val selMode = p.selection.isNotEmpty()
     Column(Modifier.fillMaxSize()) {
-        if (selMode) SelectionBar(c, p, visible) else PaneToolbar(c, p)
-        if (p.filtering || p.results != null) SearchRow(p)
+        if (showToolbar) { if (selMode) SelectionBar(c, p, visible) else PaneToolbar(c, p) }
+        if (showToolbar && (p.filtering || p.results != null)) SearchRow(p)
         if (p.results == null) Breadcrumbs(p) else Text(stringResource(R.string.fm_results, visible.size) + if (p.searching) " …" else "",
             style = MaterialTheme.typography.bodySmall, color = Mtf.Accent, modifier = Modifier.padding(vertical = 4.dp))
         if (p.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = Mtf.Accent, trackColor = Color.Transparent) else Spacer(Modifier.height(2.dp))
@@ -616,6 +601,7 @@ private fun PaneToolbar(c: FmController, p: PaneState) {
                     item(R.string.fm_storage, Icons.Filled.Storage) { c.dialog = FmDialog.Storage }
                     item(R.string.fm_recent, Icons.Filled.History) { c.dialog = FmDialog.Recent }
                 } else item(R.string.disconnect, Icons.Filled.LinkOff) { p.disconnect() }
+                item(R.string.fm_saved_devices, Icons.Filled.Dns) { c.dialog = FmDialog.SavedDevices }
             }
         }
     }
@@ -723,14 +709,32 @@ private fun FileRow(p: PaneState, f: RFile, selMode: Boolean, selected: Boolean,
         .combinedClickable(onClick = onClick, onLongClick = onLong).padding(horizontal = 6.dp, vertical = if (large) 9.dp else if (small) 2.dp else 7.dp), verticalAlignment = Alignment.CenterVertically) {
         Box { FileThumb(f, p.isLocal, iconSize); if (selected) Icon(Icons.Filled.CheckCircle, null, Modifier.size(18.dp).align(Alignment.BottomEnd), tint = Mtf.Accent) }
         Gap(if (small) 10.dp else 12.dp)
-        Column(Modifier.weight(1f)) {
-            Text(f.name, style = nameStyle, maxLines = if (large) 3 else 2, overflow = TextOverflow.Ellipsis, color = if (f.hidden) Mtf.Highlight else Color.White)
-            val sub = if (p.results != null) (p.fs?.parent(f.path) ?: "").let { java.net.URLDecoder.decode(it.replace("+", "%2B"), "UTF-8") } else if (view.detail) detailSub(p, f) else fileSub(f)
+        val detail = view.detail && p.results == null
+        val faded = if (f.hidden) 0.5f else 1f
+        if (detail) {
+            Text(f.name, Modifier.weight(1f).graphicsLayer { alpha = faded }, style = nameStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color.White)
+            val (count, perms, date) = detailCols(p, f)
+            val mono = if (small) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall
+            Text(count, Modifier.width(if (small) 52.dp else 64.dp).graphicsLayer { alpha = faded }, style = mono, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.End, maxLines = 1)
+            Text(perms, Modifier.width(if (small) 30.dp else 38.dp).graphicsLayer { alpha = faded }, style = mono.copy(fontFamily = FontFamily.Monospace), color = Mtf.Highlight, textAlign = androidx.compose.ui.text.style.TextAlign.End, maxLines = 1)
+            Text(date, Modifier.width(if (small) 104.dp else if (large) 140.dp else 124.dp).padding(end = 4.dp).graphicsLayer { alpha = faded }, style = mono, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.End, maxLines = 1)
+        } else Column(Modifier.weight(1f)) {
+            Text(f.name, style = nameStyle, maxLines = if (large) 3 else 2, overflow = TextOverflow.Ellipsis, color = Color.White, modifier = Modifier.graphicsLayer { alpha = faded })
+            val sub = if (p.results != null) (p.fs?.parent(f.path) ?: "").let { java.net.URLDecoder.decode(it.replace("+", "%2B"), "UTF-8") } else fileSub(f)
             if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (selMode) Icon(if (selected) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank, null, Modifier.padding(8.dp).size(20.dp), tint = if (selected) Mtf.Accent else Color(0xFF50555C))
-        else IconButton(onMore, Modifier.size(36.dp)) { Icon(Icons.Filled.MoreVert, null, Modifier.size(18.dp), tint = Mtf.Highlight) }
+        if (selMode) Icon(if (selected) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank, null, Modifier.padding(if (detail) 4.dp else 8.dp).size(20.dp), tint = if (selected) Mtf.Accent else Color(0xFF50555C))
+        else if (!detail) IconButton(onMore, Modifier.size(36.dp)) { Icon(Icons.Filled.MoreVert, null, Modifier.size(18.dp), tint = Mtf.Highlight) }
     }
+}
+
+@Composable
+private fun detailCols(p: PaneState, f: RFile): Triple<String, String, String> {
+    val count = if (f.dir) {
+        LaunchedEffect(f.path) { p.countChildren(f) }
+        when (val n = p.childCounts[f.path]) { null, -1 -> "…"; -2 -> ""; else -> "$n" }
+    } else fmtBytes(f.size)
+    return Triple(count, f.perms, f.modified.takeIf { it > 0 }?.let { fullDateFmt.format(Date(it)) } ?: "")
 }
 
 @Composable
@@ -765,16 +769,59 @@ fun typeIcon(f: RFile): Pair<ImageVector, Color> {
     }
 }
 
+private val FolderTopBrush = Brush.verticalGradient(listOf(Color(0xFF4F7FBE), Color(0xFF2C5489)))
+private val FolderFrontBrush = Brush.verticalGradient(listOf(Color(0xFF35639E), Color(0xFF1B3A63)))
+// DCIM / Download / Music: brighter, fully opaque blue so they stand out from regular folders
+private val SpecialFolderTopBrush = Brush.verticalGradient(listOf(Color(0xFF8DBBFA), Color(0xFF5C95E6)))
+private val SpecialFolderFrontBrush = Brush.verticalGradient(listOf(Color(0xFF6BA4F5), Color(0xFF3A78CE)))
+private val FileTileBrush = Brush.verticalGradient(listOf(Color(0xFF2A2E35), Color(0xFF15171B), Color(0xFF0B0C0E)))
+
+private val PINNED_ROOT_FOLDERS = listOf("DCIM", "Download", "Music")
+private fun specialFolderGlyph(name: String): ImageVector? = when (name.lowercase()) {
+    "dcim" -> Icons.Filled.PhotoCamera
+    "download", "downloads" -> Icons.Filled.Download
+    "music" -> Icons.Filled.MusicNote
+    else -> null
+}
+
+/** ES-style square icons: folder shape (with special-folder glyph), file-type rounded-square tile, rounded-square thumbnails. */
 @Composable
 fun FileThumb(f: RFile, local: Boolean, size: androidx.compose.ui.unit.Dp) {
+    val alpha = if (f.hidden) 0.45f else 1f
     if (local && !f.dir && (isImage(f.name) || isMedia(f.name) && mimeOf(f.name).startsWith("video"))) {
         val px = with(androidx.compose.ui.platform.LocalDensity.current) { size.roundToPx() }.coerceAtLeast(96)
         var bmp by remember(f.path) { mutableStateOf(Thumbs.cached(f.path)) }
         LaunchedEffect(f.path) { if (bmp == null) bmp = withContext(Dispatchers.IO) { Thumbs.load(f.path, px) } }
-        bmp?.let { Image(it, null, Modifier.size(size).clip(RoundedCornerShape(size / 4)), contentScale = androidx.compose.ui.layout.ContentScale.Crop); return }
+        bmp?.let { Image(it, null, Modifier.size(size).graphicsLayer { this.alpha = alpha }.clip(RoundedCornerShape(size * 0.16f)).border(1.dp, Color(0xFF3A3D42), RoundedCornerShape(size * 0.16f)), contentScale = androidx.compose.ui.layout.ContentScale.Crop); return }
     }
-    val (ic, tint) = typeIcon(f)
-    IconBadge(ic, size = size, tint = tint, brush = if (f.dir) BlueGlossBrush else SteelBrush)
+    Box(Modifier.size(size).graphicsLayer { this.alpha = alpha }, contentAlignment = Alignment.Center) {
+        if (f.dir) {
+            val glyph = specialFolderGlyph(f.name)
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val w = this.size.width; val h = this.size.height
+                val r = androidx.compose.ui.geometry.CornerRadius(w * 0.07f)
+                val top = if (glyph != null) SpecialFolderTopBrush else FolderTopBrush
+                val front = if (glyph != null) SpecialFolderFrontBrush else FolderFrontBrush
+                // back panel with the tab at the top-left
+                val back = androidx.compose.ui.graphics.Path().apply {
+                    val x0 = w * 0.05f; val x1 = w * 0.95f
+                    moveTo(x0, h * 0.86f); lineTo(x0, h * 0.16f); lineTo(w * 0.40f, h * 0.16f); lineTo(w * 0.50f, h * 0.27f); lineTo(x1, h * 0.27f); lineTo(x1, h * 0.86f); close()
+                }
+                drawPath(back, top)
+                // solid front panel
+                drawRoundRect(front, topLeft = Offset(w * 0.05f, h * 0.34f), size = androidx.compose.ui.geometry.Size(w * 0.90f, h * 0.54f), cornerRadius = r)
+                drawLine(Color.White.copy(alpha = if (glyph != null) 0.45f else 0.25f), Offset(w * 0.09f, h * 0.355f), Offset(w * 0.91f, h * 0.355f), strokeWidth = h * 0.015f)
+            }
+            glyph?.let { g -> Icon(g, null, Modifier.fillMaxSize(0.40f).offset(y = size * 0.11f), tint = Color.White) }
+        } else {
+            val (ic, tint) = typeIcon(f)
+            val shape = RoundedCornerShape(size * 0.18f)
+            Box(Modifier.fillMaxSize().clip(shape).background(FileTileBrush)
+                .border(1.dp, Brush.linearGradient(listOf(Color(0xFF9AA1AA), Color(0xFF3A3D42), Color(0xFF7C828A))), shape), contentAlignment = Alignment.Center) {
+                Icon(ic, null, Modifier.fillMaxSize(0.58f), tint = tint)
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------- connect form (remote pane)
@@ -783,6 +830,7 @@ fun FileThumb(f: RFile, local: Boolean, size: androidx.compose.ui.unit.Dp) {
 private fun ConnectForm(c: FmController, p: PaneState) {
     val ctx = LocalContext.current
     var servers by remember { mutableStateOf(FmStore.servers(ctx)) }
+    LaunchedEffect(p.fs) { if (p.fs == null) servers = FmStore.servers(ctx) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         SectionTitle(stringResource(R.string.fm_connect_title))
         ButtonRow { listOf("SMB", "FTP", "SFTP", "WebDAV").forEach { x -> Chip(x, p.proto == x, { p.proto = x }) } }
@@ -793,7 +841,6 @@ private fun ConnectForm(c: FmController, p: PaneState) {
         Field(p.pass, { p.pass = it }, stringResource(R.string.password), password = true)
         if (p.proto == "SMB") Field(p.domain, { p.domain = it }, stringResource(R.string.smb_domain))
         if (p.proto == "FTP") SwitchRow("FTPS (explicit TLS)", p.tls, { p.tls = it })
-        SwitchRow(stringResource(R.string.fm_save_server), p.save, { p.save = it })
         ButtonRow {
             MetalButton(stringResource(R.string.connect), {
                 p.connect(ConnSpec(p.proto, p.host.trim(), p.port.toIntOrNull() ?: 0, p.share.trim(), p.user, p.pass, p.domain, p.tls))
@@ -802,13 +849,10 @@ private fun ConnectForm(c: FmController, p: PaneState) {
         if (p.loading) Progress(null)
         ErrorText(p.error)
         if (servers.isNotEmpty()) {
-            SectionTitle(stringResource(R.string.fm_saved_servers))
-            servers.forEach { s ->
-                ListRow(s.label, listOf(s.proto, s.user.ifBlank { "guest" }).joinToString(" · "), leading = { IconBadge(Icons.Filled.Dns, size = 34.dp) },
-                    trailing = { IconButton({ FmStore.removeServer(ctx, s); servers = FmStore.servers(ctx) }) { Icon(Icons.Filled.Close, stringResource(R.string.delete), tint = Mtf.Highlight) } }) {
-                    p.proto = s.proto; p.host = s.host; p.port = if (s.port > 0) "${s.port}" else ""; p.share = s.share; p.user = s.user; p.pass = s.pass; p.domain = s.domain; p.tls = s.tls
-                    p.connect(s)
-                }
+            SectionTitle(stringResource(R.string.fm_saved_devices))
+            SavedDevicesList(servers, onChanged = { servers = FmStore.servers(ctx) }) { d ->
+                p.proto = d.proto; p.host = d.host; p.port = if (d.port > 0) "${d.port}" else ""; p.share = d.share; p.user = d.user; p.pass = d.pass; p.domain = d.domain; p.tls = d.tls
+                p.connect(d)
             }
         }
         val favs = remember { FmStore.bookmarks(ctx).filter { !it.spec.isLocal } }
@@ -944,6 +988,7 @@ private fun FmDialogs(c: FmController, d: FmDialog) {
         is FmDialog.Sort -> ViewSortDialog(d.p, close)
         is FmDialog.Props -> PropertiesDialog(c, d.p, d.f, close)
         FmDialog.Storage -> StorageDialog(close)
+        FmDialog.SavedDevices -> SavedDevicesDialog(c, close)
         FmDialog.Recent -> RecentDialog(close) { file -> close(); c.local.open(file.parent ?: "/"); c.goto = 0
             c.openFile(c.local, RFile(file.name, file.absolutePath, false, file.length(), file.lastModified())) }
         FmDialog.Favorites -> {
@@ -1058,7 +1103,6 @@ private fun ViewSortDialog(p: PaneState, close: () -> Unit) {
                         }
                     }
                 }
-                SwitchRow(stringResource(R.string.fm_per_folder), p.perFolder, { p.perFolder = it; p.savePrefs() })
             }
         }, confirmButton = { TextButton(close) { Text(stringResource(R.string.close), color = Mtf.Accent) } })
 }

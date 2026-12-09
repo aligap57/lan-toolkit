@@ -430,4 +430,13 @@
     <string name="fm_v_small_detail">Small Detail</string>
     <string name="fm_v_modified">Modified</string>
     <string name="fm_per_folder">Remember layout for each folder</string>
+    <string name="fm_saved_devices">Saved devices</string>
+    <string name="fm_saved_devices_hint">Tap to connect. Swipe left or long-press to edit or delete. Passwords are encrypted with the Android Keystore.</string>
+    <string name="fm_device_removed">%1$s removed</string>
+    <string name="fm_undo">Undo</string>
+    <string name="fm_device_delete_q">Remove “%1$s” from saved devices?</string>
+    <string name="fm_edit">Edit</string>
+    <string name="fm_edit_device">Edit device</string>
+    <string name="fm_display_name">Display name</string>
+    <string name="fm_no_saved_devices">No saved devices yet. Devices you connect to are saved here automatically.</string>
 </resources>

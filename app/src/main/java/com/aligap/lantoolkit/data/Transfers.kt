@@ -208,12 +208,24 @@ data class Bookmark(val name: String, val spec: ConnSpec, val path: String)
 
 object FmStore {
     private fun load(ctx: Context, key: String) = runCatching { JSONArray(Prefs.get(ctx, key, "[]")) }.getOrDefault(JSONArray())
-    fun servers(ctx: Context): List<ConnSpec> = load(ctx, "fm_servers").let { a -> (0 until a.length()).map { ConnSpec.fromJson(a.getJSONObject(it)) } }
-    fun saveServer(ctx: Context, s: ConnSpec) { val l = (listOf(s) + servers(ctx).filter { it.copy(pass = "", name = "") != s.copy(pass = "", name = "") }).take(20); Prefs.put(ctx, "fm_servers", JSONArray(l.map { it.toJson() }).toString()) }
-    fun removeServer(ctx: Context, s: ConnSpec) = Prefs.put(ctx, "fm_servers", JSONArray(servers(ctx).filter { it != s }.map { it.toJson() }).toString())
-    fun bookmarks(ctx: Context): List<Bookmark> = load(ctx, "fm_bookmarks").let { a -> (0 until a.length()).map { a.getJSONObject(it).let { o -> Bookmark(o.getString("name"), ConnSpec.fromJson(o.getJSONObject("spec")), o.getString("path")) } } }
-    fun addBookmark(ctx: Context, b: Bookmark) = Prefs.put(ctx, "fm_bookmarks", JSONArray((bookmarks(ctx).filter { it.path != b.path || it.spec != b.spec } + b).map { JSONObject().put("name", it.name).put("spec", it.spec.toJson()).put("path", it.path) }).toString())
-    fun removeBookmark(ctx: Context, b: Bookmark) = Prefs.put(ctx, "fm_bookmarks", JSONArray(bookmarks(ctx).filter { it != b }.map { JSONObject().put("name", it.name).put("spec", it.spec.toJson()).put("path", it.path) }).toString())
+    fun servers(ctx: Context): List<ConnSpec> = loadEnc(ctx, "fm_servers").let { a -> (0 until a.length()).map { ConnSpec.fromJson(a.getJSONObject(it)) } }
+    private fun putServers(ctx: Context, l: List<ConnSpec>) = SecureStore.write(ctx, "fm_servers", JSONArray(l.map { it.toJson() }).toString())
+    /** After a successful connection: upsert (deduplicated by protocol + host + port + user), keeping a custom display name. */
+    fun saveServer(ctx: Context, s: ConnSpec) {
+        val all = servers(ctx); val k = ServerKeys.key(s)
+        val old = all.firstOrNull { ServerKeys.key(it) == k }
+        val merged = if (old != null && s.name.isBlank()) s.copy(name = old.name) else s
+        putServers(ctx, listOf(merged) + all.filter { ServerKeys.key(it) != k })
+    }
+    fun removeServer(ctx: Context, s: ConnSpec) { val k = ServerKeys.key(s); putServers(ctx, servers(ctx).filter { ServerKeys.key(it) != k }) }
+    fun restoreServer(ctx: Context, s: ConnSpec, index: Int) { val l = servers(ctx).toMutableList(); l.add(index.coerceIn(0, l.size), s); putServers(ctx, l) }
+    fun updateServer(ctx: Context, old: ConnSpec, edited: ConnSpec) {
+        val k = ServerKeys.key(old); val nk = ServerKeys.key(edited)
+        putServers(ctx, servers(ctx).filter { ServerKeys.key(it) != nk || ServerKeys.key(it) == k }.map { if (ServerKeys.key(it) == k) edited else it })
+    }
+    fun bookmarks(ctx: Context): List<Bookmark> = loadEnc(ctx, "fm_bookmarks").let { a -> (0 until a.length()).map { a.getJSONObject(it).let { o -> Bookmark(o.getString("name"), ConnSpec.fromJson(o.getJSONObject("spec")), o.getString("path")) } } }
+    fun addBookmark(ctx: Context, b: Bookmark) = SecureStore.write(ctx, "fm_bookmarks", JSONArray((bookmarks(ctx).filter { it.path != b.path || it.spec != b.spec } + b).map { JSONObject().put("name", it.name).put("spec", it.spec.toJson()).put("path", it.path) }).toString())
+    fun removeBookmark(ctx: Context, b: Bookmark) = SecureStore.write(ctx, "fm_bookmarks", JSONArray(bookmarks(ctx).filter { it != b }.map { JSONObject().put("name", it.name).put("spec", it.spec.toJson()).put("path", it.path) }).toString())
 }
 
 /** zip create/extract and tar / tar.gz / gz extract (phone storage). */
@@ -272,5 +284,50 @@ object Archive {
             }
         }
         count
+    }
+}
+
+private fun loadEnc(ctx: Context, key: String) = runCatching { JSONArray(SecureStore.read(ctx, key) ?: "[]") }.getOrDefault(JSONArray())
+
+/** Encrypted saved remote devices (protocol + host + port + user dedup) and helpers on top of [FmStore]. */
+/** Dedup key for saved devices: protocol + host + port + user. */
+fun serverKeyOf(s: ConnSpec) = ServerKeys.key(s)
+private object ServerKeys {
+    fun key(s: ConnSpec) = "${s.proto.uppercase()}|${s.host.trim().trimEnd('/').lowercase()}|${if (s.port > 0) s.port else when (s.proto) { "FTP" -> 21; "SFTP" -> 22; else -> 0 }}|${s.user}"
+}
+
+/** AES-256-GCM with a key held in the Android Keystore. Used for saved servers/bookmarks, which contain passwords. */
+object SecureStore {
+    private const val ALIAS = "lantoolkit_store"
+    private fun key(): javax.crypto.SecretKey {
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as? javax.crypto.SecretKey)?.let { return it }
+        val kg = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        kg.init(android.security.keystore.KeyGenParameterSpec.Builder(ALIAS, android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
+        return kg.generateKey()
+    }
+    fun encrypt(plain: String): String {
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding"); c.init(javax.crypto.Cipher.ENCRYPT_MODE, key())
+        return "v1:" + android.util.Base64.encodeToString(c.iv + c.doFinal(plain.toByteArray()), android.util.Base64.NO_WRAP)
+    }
+    fun decrypt(blob: String): String {
+        val b = android.util.Base64.decode(blob.removePrefix("v1:"), android.util.Base64.NO_WRAP)
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(javax.crypto.Cipher.DECRYPT_MODE, key(), javax.crypto.spec.GCMParameterSpec(128, b, 0, 12))
+        return String(c.doFinal(b, 12, b.size - 12), Charsets.UTF_8)
+    }
+    /** Reads the encrypted value; migrates a legacy plain-text value from the normal prefs (and deletes it). */
+    fun read(ctx: Context, key: String): String? {
+        val enc = Prefs.get(ctx, key + "_enc", "")
+        if (enc.isNotEmpty()) return runCatching { decrypt(enc) }.getOrNull()
+        val legacy = Prefs.get(ctx, key, "")
+        if (legacy.isNotEmpty()) { write(ctx, key, legacy); return legacy }
+        return null
+    }
+    fun write(ctx: Context, key: String, value: String) {
+        val enc = runCatching { encrypt(value) }.getOrNull()
+        if (enc != null) { Prefs.put(ctx, key + "_enc", enc); ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().remove(key).apply() }
+        else Prefs.put(ctx, key, value)   // keystore unavailable: keep working (plain)
     }
 }
