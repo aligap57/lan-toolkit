@@ -22,6 +22,9 @@ English by default, Persian (فارسی, RTL) selectable in Settings.
 The release signing key is read from `../lan-toolkit-keys/keystore.properties` (outside the repo, never committed);
 without it the release build is signed with the debug key.
 
+## License
+GPL-3.0 — see [LICENSE](LICENSE).
+
 ---
 
 <a id="fa"></a>
@@ -48,5 +51,8 @@ without it the release build is signed with the debug key.
 - بررسی امنیتی و هشدار دستگاه جدید
 - موزیک پلیر با متن همگام آهنگ، نمایشگر عکس
 - تم مشکی AMOLED و آبی فلزی، انگلیسی / فارسی
+
+## لایسنس
+GPL-3.0 — فایل [LICENSE](LICENSE) را ببینید.
 
 </div>
