@@ -1,5 +1,7 @@
 # LAN Toolkit (Android)
 
+**[⬇ Download the latest release](https://github.com/aligap57/lan-toolkit/releases/latest)** · [فارسی](#fa)
+
 All-in-one local-network toolkit for Android 8+ (Jetpack Compose, Material 3), AMOLED black theme with a glossy metallic look
 and the blue accent of Music Tag Fixer 1.53 (`#1986E3` seed → `#34629B / #183150 / #102A49` button gradient, `#6BA4F5` accent).
 English by default, Persian (فارسی, RTL) selectable in Settings.
@@ -19,3 +21,32 @@ English by default, Persian (فارسی, RTL) selectable in Settings.
 ```
 The release signing key is read from `../lan-toolkit-keys/keystore.properties` (outside the repo, never committed);
 without it the release build is signed with the debug key.
+
+---
+
+<a id="fa"></a>
+<div dir="rtl">
+
+# LAN Toolkit
+
+برنامه‌ی همه‌کاره‌ی اندروید برای ابزارهای شبکه محلی.
+
+**[⬇ دانلود آخرین نسخه](https://github.com/aligap57/lan-toolkit/releases/latest)**
+
+## امکانات
+- اسکن شبکه و پیدا کردن دستگاه‌ها (mDNS، SSDP/UPnP، NetBIOS، WS-Discovery)
+- فایل منیجر دوپنله برای حافظه گوشی و SMB/FTP/SFTP/WebDAV با نمایش پیشرفت انتقال
+- پخش روی دستگاه دیگر با DLNA و مرورگر رسانه DLNA
+- تست سرعت اینترنت و شبکه محلی
+- پینگ، Latency، Traceroute، GeoPing و Watcher
+- اسکن پورت، DNS، Whois، SNMP و ماشین‌حساب IP
+- آنالیزور وای‌فای
+- کنترل از راه دور با SSH، Telnet، VNC و RDP
+- Wake-on-LAN
+- اشتراک فایل با HTTP/FTP و انتقال با Wi-Fi Direct
+- خانه هوشمند و دوربین‌ها (MQTT، CoAP، ONVIF، RTSP، Chromecast)
+- بررسی امنیتی و هشدار دستگاه جدید
+- موزیک پلیر با متن همگام آهنگ، نمایشگر عکس
+- تم مشکی AMOLED و آبی فلزی، انگلیسی / فارسی
+
+</div>
