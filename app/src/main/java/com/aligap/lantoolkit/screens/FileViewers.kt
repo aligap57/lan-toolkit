@@ -131,7 +131,8 @@ private fun ImageViewer(v: Viewer.Images, c: FmController, onClose: () -> Unit) 
         val px = LocalConfiguration.current.let { maxOf(it.screenWidthDp, it.screenHeightDp) } * 3
         HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { i ->
             val f = v.files[i]
-            val bmp by produceState<ImageBitmap?>(null, f.path) { value = withContext(Dispatchers.IO) { runCatching { Thumbs.decodeSampled(f.path, px)?.asImageBitmap() }.getOrNull() } }
+            var bmp by remember(f.path) { mutableStateOf<ImageBitmap?>(null) }
+            LaunchedEffect(f.path) { bmp = withContext(Dispatchers.IO) { runCatching { Thumbs.decodeSampled(f.path, px)?.asImageBitmap() }.getOrNull() } }
             var scale by remember { mutableFloatStateOf(1f) }
             var offset by remember { mutableStateOf(Offset.Zero) }
             Box(Modifier.fillMaxSize()

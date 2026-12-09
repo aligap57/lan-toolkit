@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -83,7 +84,9 @@ object Transfers {
     }
 
     /** Runs one job with its own connections. */
-    fun run(ctx: Context, job: TransferJob) {
+    fun run(ctx: Context, job: TransferJob) = runWith(job) { it.connect(ctx) }
+
+    internal fun runWith(job: TransferJob, connect: (ConnSpec) -> RemoteFs) {
         val counter = AtomicLong(); val files = AtomicInteger()
         var srcFs: RemoteFs? = null; var dstFs: RemoteFs? = null
         val start = System.nanoTime()
@@ -94,7 +97,7 @@ object Transfers {
             job.progress.value = job.progress.value.copy(done = counter.get(), files = files.get(), current = current, speed = if (el > 0.5) counter.get() / el else 0.0); delay(300) } }
         try {
             job.progress.value = TProgress(TState.RUNNING, current = "Connecting…")
-            srcFs = job.src.connect(ctx)
+            srcFs = connect(job.src)
             if (job.move && job.src == job.dst) {
                 val existing = runCatching { srcFs.list(job.dstDir).map { it.name }.toSet() }.getOrDefault(emptySet())
                 for (it in job.items) {
@@ -106,7 +109,7 @@ object Transfers {
                     srcFs.rename(it, srcFs.child(job.dstDir, name, it.dir)); files.incrementAndGet()
                 }
             } else {
-                dstFs = job.dst.connect(ctx)
+                dstFs = connect(job.dst)
                 job.progress.value = job.progress.value.copy(current = "Counting…")
                 for (it in job.items) { val (s, c) = FsOps.sizeOf(srcFs, it) { job.cancelled }; total += s; totalFiles += c }
                 job.progress.value = job.progress.value.copy(total = total, totalFiles = totalFiles)
@@ -153,13 +156,26 @@ class TransferService : Service() {
         if (intent?.action == ACTION_CANCEL) Transfers.cancelAll()
         val n = notification(getString(R.string.fm_transfers), "", 0, true)
         if (Build.VERSION.SDK_INT >= 29) startForeground(NID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(NID, n)
-        if (worker?.isActive != true) worker = scope.launch {
-            val ui = launch { while (isActive) { update(); delay(1000) } }
-            while (true) { val j = Transfers.next() ?: break; Transfers.run(applicationContext, j) }
-            ui.cancel(); update()
-            stopForeground(STOP_FOREGROUND_REMOVE); stopSelf()
-        }
+        if (worker == null) startWorker()
         return START_NOT_STICKY
+    }
+
+    /** Runs queued jobs one by one; the "queue empty → stop" decision happens on the main thread, like onStartCommand, so a job added at that moment is never lost. */
+    private fun startWorker() {
+        worker = scope.launch {
+            val ui = launch { while (isActive) { update(); delay(1000) } }
+            while (true) {
+                val j = Transfers.next()
+                if (j == null) {
+                    val more = withContext(Dispatchers.Main) {
+                        if (Transfers.next() != null) true else { worker = null; stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); false }
+                    }
+                    if (more) continue else break
+                }
+                Transfers.run(applicationContext, j)
+            }
+            ui.cancel()
+        }
     }
 
     private fun update() {

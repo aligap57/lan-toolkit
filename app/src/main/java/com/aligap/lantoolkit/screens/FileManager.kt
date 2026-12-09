@@ -485,7 +485,7 @@ private fun StorageBanner(c: FmController, p: PaneState) {
     LaunchedEffect(granted) {
         while (!granted) { delay(1000); granted = StorageAccess.granted(ctx) }
         val root = LocalFs.defaultRoot(ctx)
-        if (p.spec?.host != root) p.connect(ConnSpec("LOCAL", root))
+        if (p.spec != null && p.spec?.host != root) p.connect(ConnSpec("LOCAL", root))
     }
     if (granted) return
     MetalCard(Modifier.fillMaxWidth().padding(bottom = 8.dp), padding = 12.dp) {
@@ -650,7 +650,8 @@ fun typeIcon(f: RFile): Pair<ImageVector, Color> {
 fun FileThumb(f: RFile, local: Boolean, size: androidx.compose.ui.unit.Dp) {
     if (local && !f.dir && (isImage(f.name) || isMedia(f.name) && mimeOf(f.name).startsWith("video"))) {
         val px = with(androidx.compose.ui.platform.LocalDensity.current) { size.roundToPx() }.coerceAtLeast(96)
-        val bmp by produceState(Thumbs.cached(f.path), f.path) { if (value == null) value = withContext(Dispatchers.IO) { Thumbs.load(f.path, px) } }
+        var bmp by remember(f.path) { mutableStateOf(Thumbs.cached(f.path)) }
+        LaunchedEffect(f.path) { if (bmp == null) bmp = withContext(Dispatchers.IO) { Thumbs.load(f.path, px) } }
         bmp?.let { Image(it, null, Modifier.size(size).clip(RoundedCornerShape(size / 4)), contentScale = androidx.compose.ui.layout.ContentScale.Crop); return }
     }
     val (ic, tint) = typeIcon(f)
