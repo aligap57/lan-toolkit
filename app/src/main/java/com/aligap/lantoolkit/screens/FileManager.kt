@@ -194,6 +194,7 @@ class PaneState(private val ctx: Context, private val scope: CoroutineScope, val
                 }
                 val old = fs; if (old != null) Thread { runCatching { old.close() } }.start()
                 fs = f; spec = s; path = p; files = list; selection = emptySet(); results = null; filter = ""
+                applyFolderPrefs(p)
                 if (!isLocal && save) FmStore.saveServer(ctx, s)
             } catch (e: CancellationException) { throw e } catch (e: Throwable) { error = (e.message ?: e.javaClass.simpleName).take(300) }
             finally { loading = false }
@@ -704,7 +705,7 @@ private val fullDateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
 @Composable
 private fun detailSub(p: PaneState, f: RFile): String {
     val sizeOrCount = if (f.dir) {
-        p.countChildren(f)
+        LaunchedEffect(f.path) { p.countChildren(f) }
         val n = p.childCounts[f.path]
         when { n == null || n == -1 -> "…"; n < 0 -> ""; else -> stringResource(R.string.fm_items, n) }
     } else fmtBytes(f.size)
