@@ -88,6 +88,17 @@ fun AirPlayScreen(@Suppress("UNUSED_PARAMETER") args: ToolArgs) {
         }
     }
 
+    val mirroring by com.aligap.lantoolkit.data.MirrorService.active.collectAsState()
+    val notifGate = rememberNotificationGate()
+    val projectionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val d = device; val data = r.data
+        if (r.resultCode == android.app.Activity.RESULT_OK && d != null && data != null) com.aligap.lantoolkit.data.MirrorService.start(ctx, r.resultCode, data, d)
+        else AirPlaySession.addLog("mirror: screen capture not allowed")
+    }
+    fun startMirror() {
+        val mpm = ctx.getSystemService(android.media.projection.MediaProjectionManager::class.java)
+        notifGate { projectionLauncher.launch(mpm.createScreenCaptureIntent()) }
+    }
     ToolScaffold(stringResource(R.string.t_airplay), nav::back, actions = {
         if (searching) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Mtf.Accent)
         else IconButton({ round++ }) { Icon(Icons.Filled.Refresh, stringResource(R.string.cast_search_again)) }
@@ -132,6 +143,9 @@ fun AirPlayScreen(@Suppress("UNUSED_PARAMETER") args: ToolArgs) {
                     Icon(Icons.Filled.VolumeUp, null)
                     Slider(volume, { volume = it }, valueRange = 0f..1f, onValueChangeFinished = { bg { AirPlaySession.run(ctx) { it.volume(volume.toDouble()) } } })
                 }
+                if (mirroring != null) MetalButton(stringResource(R.string.ap_mirror_stop), { com.aligap.lantoolkit.data.MirrorService.stop(ctx) }, Modifier.fillMaxWidth(), icon = Icons.Filled.StopScreenShare, danger = true)
+                else if (d.screen || d.uxplay) MetalButton(stringResource(R.string.ap_mirror), { startMirror() }, Modifier.fillMaxWidth(), icon = Icons.Filled.ScreenShare)
+                if (mirroring != null) Text(stringResource(R.string.ap_mirror_on, mirroring ?: ""), color = Mtf.Ok, style = MaterialTheme.typography.bodySmall)
                 err?.let { ErrorText(it) }
                 Field(url, { url = it }, stringResource(R.string.ap_media_url))
                 ButtonRow {
@@ -151,6 +165,7 @@ fun AirPlayScreen(@Suppress("UNUSED_PARAMETER") args: ToolArgs) {
                 Text(log.joinToString("\n").ifBlank { "—" }, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Color(0xFFC9C8CF))
             }
         }
+        Note(stringResource(R.string.ap_mirror_note))
         Note(stringResource(R.string.ap_note))
     }
     if (needPw) {

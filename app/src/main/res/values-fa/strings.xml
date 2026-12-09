@@ -604,7 +604,7 @@
     <string name="ap_pin">پین/رمز</string>
     <string name="ap_media_url">آدرس رسانه (http…)</string>
     <string name="ap_details">جزئیات (لاگ درخواست‌ها)</string>
-    <string name="ap_note">آینه‌کردن صفحه از این برنامه ارسال نمی‌شود. ویدیو/صدا را خود گیرنده از روی آدرس پخش می‌کند (فایل‌های گوشی با سرور رسانه داخلی ارائه می‌شوند). عکس فقط روی گیرنده‌ای که /photo را پشتیبانی کند نمایش داده می‌شود.</string>
+    <string name="ap_note">ویدیو/صدا را خود گیرنده از روی آدرس پخش می‌کند (فایل‌های گوشی با سرور رسانه داخلی ارائه می‌شوند). عکس فقط روی گیرنده‌ای که /photo را پشتیبانی کند نمایش داده می‌شود.</string>
     <string name="ap_err_pairing">این گیرنده جفت‌سازی AirPlay 2 می‌خواهد که این برنامه هنوز پشتیبانی نمی‌کند. الزام پین/جفت‌سازی را در تنظیمات گیرنده خاموش کنید.</string>
     <string name="ap_err_password">این گیرنده رمز دارد. رمز آن را وارد کنید.</string>
     <string name="ap_err_unsupported">گیرنده از این قابلیت پشتیبانی نمی‌کند (شاید فقط آینه‌کردن صفحه را داشته باشد).</string>
@@ -614,4 +614,11 @@
     <string name="ap_badge">AirPlay</string>
     <string name="ap_err_no_response">گیرنده به درخواست ویدیو جواب نداد. در برنامه گیرنده (AirPlay Server / Mirror) گزینه «Advertise AirPlay video support» را روشن کنید و برنامه را دوباره باز کنید.</string>
     <string name="ap_err_no_photo">این گیرنده نمی‌تواند عکس را از طریق AirPlay نمایش دهد (فقط ویدیو و صدا).</string>
+    <string name="ap_mirror">آینه کردن صفحه</string>
+    <string name="ap_mirror_stop">توقف آینه کردن</string>
+    <string name="ap_mirror_title">آینه کردن صفحه با AirPlay</string>
+    <string name="ap_mirror_on">در حال آینه کردن روی %1$s</string>
+    <string name="ap_mirror_channel">آینه کردن AirPlay</string>
+    <string name="ap_mirror_failed">آینه کردن صفحه ناموفق بود: %1$s</string>
+    <string name="ap_mirror_note">صفحه گوشی را (فقط تصویر، بدون صدا) روی گیرنده‌های مبتنی بر UxPlay مثل AirPlay Server / Mirror نمایش می‌دهد.</string>
 </resources>

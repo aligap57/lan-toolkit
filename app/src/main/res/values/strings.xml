@@ -604,7 +604,7 @@
     <string name="ap_pin">PIN/password</string>
     <string name="ap_media_url">Media URL (http…)</string>
     <string name="ap_details">Details (request log)</string>
-    <string name="ap_note">Screen mirroring is not sent from this app. Video/audio is played by the receiver from a URL (phone files are served by the built-in media server). Photos need a receiver that supports /photo.</string>
+    <string name="ap_note">Video/audio is played by the receiver from a URL (phone files are served by the built-in media server). Photos need a receiver that supports /photo.</string>
     <string name="ap_err_pairing">This receiver needs AirPlay 2 pairing, which this app does not support yet. Turn off the PIN/pairing requirement in the receiver settings.</string>
     <string name="ap_err_password">This receiver is password protected. Enter its password.</string>
     <string name="ap_err_unsupported">The receiver does not support this (only screen mirroring may be available).</string>
@@ -614,4 +614,11 @@
     <string name="ap_badge">AirPlay</string>
     <string name="ap_err_no_response">The receiver did not answer the video request. In the receiver app (AirPlay Server / Mirror) turn on “Advertise AirPlay video support” and restart it.</string>
     <string name="ap_err_no_photo">This receiver cannot show photos over AirPlay (video and audio only).</string>
+    <string name="ap_mirror">Mirror screen</string>
+    <string name="ap_mirror_stop">Stop mirroring</string>
+    <string name="ap_mirror_title">AirPlay screen mirroring</string>
+    <string name="ap_mirror_on">Mirroring to %1$s</string>
+    <string name="ap_mirror_channel">AirPlay mirroring</string>
+    <string name="ap_mirror_failed">Screen mirroring failed: %1$s</string>
+    <string name="ap_mirror_note">Mirrors the phone screen (picture only, no sound) to receivers based on UxPlay, such as AirPlay Server / Mirror.</string>
 </resources>

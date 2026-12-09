@@ -75,29 +75,35 @@ object AirPlayDiscovery {
 // ---------------------------------------------------------------- binary / XML plist (just what AirPlay needs)
 
 object Plist {
-    /** Binary plist (bplist00) for a flat dictionary of String / Double / Float / Int / Long / Boolean values. */
-    fun binary(dict: Map<String, Any>): ByteArray {
+    /** Binary plist (bplist00): String, Double/Float, Int/Long, Boolean, ByteArray (data), Map (dict) and List (array), nested. */
+    fun binary(root: Any): ByteArray {
         val objs = ArrayList<ByteArray>()
-        fun add(b: ByteArray): Int { objs += b; return objs.size - 1 }
         fun marker(type: Int, len: Int): ByteArray = if (len < 15) byteArrayOf((type or len).toByte()) else byteArrayOf((type or 0xF).toByte()) + intObj(len.toLong())
         fun strObj(s: String): ByteArray = if (s.all { it.code < 128 }) marker(0x50, s.length) + s.toByteArray(Charsets.US_ASCII)
             else marker(0x60, s.length) + s.toByteArray(Charsets.UTF_16BE)
-        fun value(v: Any): ByteArray = when (v) {
-            is String -> strObj(v)
-            is Boolean -> byteArrayOf(if (v) 0x09 else 0x08)
-            is Double -> byteArrayOf(0x23) + java.nio.ByteBuffer.allocate(8).putDouble(v).array()
-            is Float -> byteArrayOf(0x23) + java.nio.ByteBuffer.allocate(8).putDouble(v.toDouble()).array()
-            is Int -> intObj(v.toLong())
-            is Long -> intObj(v)
-            else -> strObj(v.toString())
+        // first pass: flatten; containers hold refs that are patched after all indices are known
+        val refsOf = HashMap<Int, List<Int>>()
+        val kindOf = HashMap<Int, Pair<Int, Int>>() // index -> (marker type, count)
+        fun add(v: Any): Int {
+            val i = objs.size; objs += ByteArray(0)
+            when (v) {
+                is Map<*, *> -> { val ks = v.keys.map { add(it.toString()) }; val vs = v.values.map { add(it ?: "") }; refsOf[i] = ks + vs; kindOf[i] = 0xD0 to v.size }
+                is List<*> -> { refsOf[i] = v.map { add(it ?: "") }; kindOf[i] = 0xA0 to v.size }
+                is String -> objs[i] = strObj(v)
+                is Boolean -> objs[i] = byteArrayOf(if (v) 0x09 else 0x08)
+                is Double -> objs[i] = byteArrayOf(0x23) + java.nio.ByteBuffer.allocate(8).putDouble(v).array()
+                is Float -> objs[i] = byteArrayOf(0x23) + java.nio.ByteBuffer.allocate(8).putDouble(v.toDouble()).array()
+                is Int -> objs[i] = intObj(v.toLong())
+                is Long -> objs[i] = intObj(v)
+                is ByteArray -> objs[i] = marker(0x40, v.size) + v
+                else -> objs[i] = strObj(v.toString())
+            }
+            return i
         }
-        val n = dict.size
-        add(ByteArray(0)) // placeholder for the dict (object 0)
-        val keyRefs = dict.keys.map { add(strObj(it)) }
-        val valRefs = dict.values.map { add(value(it)) }
+        add(root)
         val refSize = if (objs.size < 256) 1 else 2
         fun ref(i: Int) = if (refSize == 1) byteArrayOf(i.toByte()) else byteArrayOf((i shr 8).toByte(), i.toByte())
-        objs[0] = marker(0xD0, n) + (keyRefs + valRefs).fold(ByteArray(0)) { a, r -> a + ref(r) }
+        for ((i, refs) in refsOf) { val (t, n) = kindOf[i]!!; objs[i] = marker(t, n) + refs.fold(ByteArray(0)) { a, r -> a + ref(r) } }
         val out = ByteArrayOutputStream()
         out.write("bplist00".toByteArray())
         val offsets = ArrayList<Int>()
@@ -111,7 +117,6 @@ object Plist {
         out.write(trailer.array())
         return out.toByteArray()
     }
-
     private fun intObj(v: Long): ByteArray = when {
         v in 0..0xFF -> byteArrayOf(0x10, v.toByte())
         v in 0..0xFFFF -> byteArrayOf(0x11, (v shr 8).toByte(), v.toByte())
@@ -158,7 +163,9 @@ object Plist {
                 0x2 -> { val n = 1 shl (m and 0xF); if (n == 8) java.lang.Double.longBitsToDouble(be(p + 1, 8)) else java.lang.Float.intBitsToFloat(be(p + 1, 4).toInt()).toDouble() }
                 0x5 -> { val (l, s) = lenAt(p); String(b, s, l, Charsets.US_ASCII) }
                 0x6 -> { val (l, s) = lenAt(p); String(b, s, l * 2, Charsets.UTF_16BE) }
-                0xD -> if (depth > 0) null else { val (l, s) = lenAt(p); (0 until l).associate { k -> (obj(be(s + k * refSize, refSize).toInt(), depth + 1) as? String ?: "") to obj(be(s + (l + k) * refSize, refSize).toInt(), depth + 1) } }
+                0x4 -> { val (l, s) = lenAt(p); b.copyOfRange(s, s + l) }
+                0xA -> if (depth > 6) null else { val (l, s) = lenAt(p); (0 until l).map { k -> obj(be(s + k * refSize, refSize).toInt(), depth + 1) } }
+                0xD -> if (depth > 6) null else { val (l, s) = lenAt(p); (0 until l).associate { k -> (obj(be(s + k * refSize, refSize).toInt(), depth + 1) as? String ?: "") to obj(be(s + (l + k) * refSize, refSize).toInt(), depth + 1) } }
                 else -> null
             }
         }
