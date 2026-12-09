@@ -164,10 +164,18 @@ fun AppShell(startRoute: String?) {
             }
         }
     }
-    // full-screen music player overlay (inside the edge-to-edge activity, above everything); system back closes it
-    if (com.aligap.lantoolkit.data.Playback.showPlayer && com.aligap.lantoolkit.data.Playback.controller != null) {
+    // full-screen music player overlay: slides up from the mini player; Back / swipe down collapses it to the mini player
+    androidx.compose.animation.AnimatedVisibility(com.aligap.lantoolkit.data.Playback.showPlayer && com.aligap.lantoolkit.data.Playback.controller != null,
+        enter = androidx.compose.animation.slideInVertically(initialOffsetY = { it }), exit = androidx.compose.animation.slideOutVertically(targetOffsetY = { it })) {
         androidx.activity.compose.BackHandler { com.aligap.lantoolkit.data.Playback.showPlayer = false }
         com.aligap.lantoolkit.screens.MusicPlayer { com.aligap.lantoolkit.data.Playback.showPlayer = false }
+    }
+    // full-screen file viewers (image / video / text) overlay, in the activity window so they cover the whole display including the system-bar areas
+    val ov = com.aligap.lantoolkit.screens.ViewerOverlay.current
+    if (ov != null) {
+        val close = { com.aligap.lantoolkit.screens.ViewerOverlay.current = null; ov.second() }
+        if (ov.first is com.aligap.lantoolkit.screens.Viewer.Media) com.aligap.lantoolkit.screens.VideoPlayerScreen((ov.first as com.aligap.lantoolkit.screens.Viewer.Media).url, (ov.first as com.aligap.lantoolkit.screens.Viewer.Media).title, close)
+        else com.aligap.lantoolkit.screens.ViewerHost(ov.first, ov.third, close)
     }
     }
 }

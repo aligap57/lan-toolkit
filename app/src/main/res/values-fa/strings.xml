@@ -589,4 +589,8 @@
     <string name="upd_mismatch">فایل دانلودشده با همان کلیدِ برنامه‌ی نصب‌شده امضا نشده است. نصب نشد.</string>
     <string name="upd_perm_text">برای نصب، اجازه‌ی «نصب برنامه‌های ناشناس» را برای LAN Toolkit روشن کنید و برگردید. نصب خودکار ادامه پیدا می‌کند.</string>
     <string name="upd_open_settings">باز کردن تنظیمات</string>
+    <string name="dlna_choose_phone">انتخاب از گوشی</string>
+    <string name="vp_resize">جا شدن / پر کردن / بزرگ‌نمایی</string>
+    <string name="vp_rotate">چرخش</string>
+    <string name="mp_next">بعدی</string>
 </resources>

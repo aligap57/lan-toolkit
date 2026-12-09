@@ -254,6 +254,8 @@ S = {
 "upd_mismatch": ("The downloaded file is not signed with the same key as the installed app. It was not installed.", "فایل دانلودشده با همان کلیدِ برنامه‌ی نصب‌شده امضا نشده است. نصب نشد."),
 "upd_perm_text": ("To install the update, allow “Install unknown apps” for LAN Toolkit, then come back. The installation continues automatically.", "برای نصب، اجازه‌ی «نصب برنامه‌های ناشناس» را برای LAN Toolkit روشن کنید و برگردید. نصب خودکار ادامه پیدا می‌کند."),
 "upd_open_settings": ("Open settings", "باز کردن تنظیمات"),
+"dlna_choose_phone": ("Choose from phone", "انتخاب از گوشی"),
+"vp_resize": ("Fit / fill / zoom", "جا شدن / پر کردن / بزرگ‌نمایی"), "vp_rotate": ("Rotate", "چرخش"), "mp_next": ("Next", "بعدی"),
 }
 
 def esc(s):

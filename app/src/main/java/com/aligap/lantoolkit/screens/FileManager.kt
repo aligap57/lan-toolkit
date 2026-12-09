@@ -355,7 +355,7 @@ class FmController(val ctx: Context, val scope: CoroutineScope) {
     fun start(target: PaneState, c: Clip, policy: Conflict) {
         notifGate?.invoke { Transfers.enqueue(ctx, c.move, c.spec, c.items, target.spec!!, target.path, policy) }
             ?: Transfers.enqueue(ctx, c.move, c.spec, c.items, target.spec!!, target.path, policy)
-        if (c.move && FmClipboard.clip == c) FmClipboard.clip = null
+        if (FmClipboard.clip == c) FmClipboard.clip = null   // paste clears the clip (copy and move): the bar goes away and the transfer panel takes over
         target.selection = emptySet()
         toast(ctx, s(R.string.fm_transfer_started))
     }
@@ -478,6 +478,7 @@ fun FileManagerScreen(args: ToolArgs, proto: String? = null) {
         }
     }
 
+    LaunchedEffect(c.viewer) { c.viewer?.let { v -> ViewerOverlay.current = Triple(v, { c.viewer = null }, c) } }
     val jobs by Transfers.jobs.collectAsState()
     ToolScaffold(stringResource(R.string.t_filemanager), nav::back, scroll = false, actions = {
         IconButton({ c.dialog = FmDialog.SavedDevices }) { Icon(Icons.Filled.Dns, stringResource(R.string.fm_saved_devices)) }
@@ -509,8 +510,8 @@ fun FileManagerScreen(args: ToolArgs, proto: String? = null) {
     c.sheet?.let { (p, f) -> FileSheet(c, p, f) }
     c.dialog?.let { FmDialogs(c, it) }
     c.cast?.let { (items, start) -> CastPickerDialog(items, start) { c.cast = null } }
-    c.viewer?.let { v -> ViewerHost(v, c) { c.viewer = null } }
 }
+
 
 private fun Modifier.pointerTap(onTap: () -> Unit) = this.then(Modifier.clickable(interactionSource = null, indication = null, onClick = onTap))
 

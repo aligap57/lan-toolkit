@@ -3,6 +3,8 @@ package com.aligap.lantoolkit.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.animation.animateContentSize
@@ -88,9 +90,17 @@ fun MusicPlayer(onClose: () -> Unit) {
     // overlay: swallow touches so nothing underneath reacts; insets are those of the (edge-to-edge) activity window
     run {
         Column(Modifier.fillMaxSize().background(Color.Black).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}.statusBarsPadding()) {
-            MetalHeaderBox {
+            val collapsePx = with(androidx.compose.ui.platform.LocalDensity.current) { 90.dp.toPx() }
+            var headerDrag by remember { mutableFloatStateOf(0f) }
+            MetalHeaderBox(Modifier.pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = { headerDrag = 0f },
+                    onVerticalDrag = { _, dy -> headerDrag += dy },
+                    onDragEnd = { if (headerDrag > collapsePx) onClose() },
+                )
+            }) {
                 Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
+                    IconButton(onClose) { Icon(Icons.Filled.KeyboardArrowDown, stringResource(R.string.back), Modifier.size(30.dp)) }
                     Column(Modifier.weight(1f)) {
                         val shownFile = files.firstOrNull { it.path == shown?.first } ?: file
                         Text(tags?.title ?: shownFile.nameWithoutExtension, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content))
@@ -139,7 +149,7 @@ fun MusicPlayer(onClose: () -> Unit) {
 }
 
 @Composable
-private fun Cover(bytes: ByteArray?, size: androidx.compose.ui.unit.Dp) {
+internal fun Cover(bytes: ByteArray?, size: androidx.compose.ui.unit.Dp) {
     val shape = RoundedCornerShape(if (size > 100.dp) 22.dp else 10.dp)
     if (bytes != null) coil3.compose.AsyncImage(bytes, null, Modifier.size(size).clip(shape).metallicBorder(shape), contentScale = ContentScale.Crop)
     else Box(Modifier.size(size).clip(shape).background(CardBrush).metallicBorder(shape), contentAlignment = Alignment.Center) { Icon(Icons.Filled.MusicNote, null, Modifier.fillMaxSize(0.45f), tint = Mtf.Accent) }
@@ -181,19 +191,43 @@ fun LyricsView(doc: LyricsDoc, posMs: Long, onSeek: (Long) -> Unit) {
     }
 }
 
-/** Compact "now playing" bar shown above the bottom navigation while music is playing in the background; tap to reopen the player. */
+/** Compact "now playing" bar shown above the bottom navigation while music is playing in the background: cover, title/artist, play/pause, next, a thin progress line. Tap to expand. */
 @Composable
 fun MiniPlayer(withNavInset: Boolean) {
     if (!Playback.hasMedia || Playback.showPlayer) return
+    val player = Playback.controller ?: return
+    var tick by remember { mutableIntStateOf(0) }
+    DisposableEffect(player) {
+        val l = object : Player.Listener { override fun onEvents(p: Player, events: Player.Events) { tick++ } }
+        player.addListener(l); onDispose { player.removeListener(l) }
+    }
+    val appVisible by rememberAppInForeground()
+    var pos by remember { mutableLongStateOf(0L) }
+    var dur by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(player, appVisible, tick) {
+        while (appVisible) { pos = player.currentPosition; dur = player.duration.coerceAtLeast(0); delay(500) }
+    }
+    val path = remember(tick) { player.currentMediaItem?.mediaId }
+    var tags by remember { mutableStateOf<TrackTags?>(null) }
+    LaunchedEffect(path) { tags = path?.let { p -> TagCache.peek(p) ?: TagCache.get(File(p)) } }
+    val artist = tags?.artist ?: player.mediaMetadata.artist?.toString()
     Column(Modifier.fillMaxWidth().background(HeaderBrush)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(MetallicSilverBrush))
-        Row(Modifier.fillMaxWidth().clickable { Playback.showPlayer = true }.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.MusicNote, null, tint = Mtf.Accent, modifier = Modifier.size(22.dp))
+        Box(Modifier.fillMaxWidth().height(3.dp).background(Color(0xFF1C1F24))) {
+            val frac = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
+            Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(Mtf.Accent))
+        }
+        Row(Modifier.fillMaxWidth().clickable { Playback.showPlayer = true }.padding(start = 10.dp, end = 2.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Cover(tags?.cover, 44.dp)
             Gap(10.dp)
-            Text(Playback.title ?: "", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content))
-            IconButton({ Playback.controller?.let { if (it.isPlaying) it.pause() else it.play() } }) {
+            Column(Modifier.weight(1f)) {
+                Text(tags?.title ?: Playback.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content))
+                if (!artist.isNullOrBlank()) Text(artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content), color = Mtf.Highlight)
+            }
+            IconButton({ if (player.isPlaying) player.pause() else player.play() }) {
                 Icon(if (Playback.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, stringResource(R.string.mp_play_pause), tint = Color.White)
             }
+            IconButton({ if (player.hasNextMediaItem()) player.seekToNextMediaItem() }, enabled = player.hasNextMediaItem()) { Icon(Icons.Filled.SkipNext, stringResource(R.string.mp_next), tint = Color.White) }
             IconButton({ Playback.stop() }) { Icon(Icons.Filled.Close, stringResource(R.string.mp_stop), tint = Color(0xFF9A9CA4)) }
         }
         if (withNavInset) Spacer(Modifier.navigationBarsPadding())

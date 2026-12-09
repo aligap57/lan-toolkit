@@ -589,4 +589,8 @@
     <string name="upd_mismatch">The downloaded file is not signed with the same key as the installed app. It was not installed.</string>
     <string name="upd_perm_text">To install the update, allow “Install unknown apps” for LAN Toolkit, then come back. The installation continues automatically.</string>
     <string name="upd_open_settings">Open settings</string>
+    <string name="dlna_choose_phone">Choose from phone</string>
+    <string name="vp_resize">Fit / fill / zoom</string>
+    <string name="vp_rotate">Rotate</string>
+    <string name="mp_next">Next</string>
 </resources>

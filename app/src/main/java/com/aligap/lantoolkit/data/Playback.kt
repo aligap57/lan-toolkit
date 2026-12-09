@@ -194,7 +194,6 @@ object Playback {
     /** Plays [files] starting at [start] and shows the player. The same queue keeps its position; another track in it is seeked to. */
     fun open(files: List<File>, start: Int) {
         if (files.isEmpty()) return
-        showPlayer = true
         connect { c ->
             val same = c.mediaItemCount == files.size && files.indices.all { c.getMediaItemAt(it).mediaId == files[it].path }
             if (same) {

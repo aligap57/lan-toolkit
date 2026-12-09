@@ -8,7 +8,10 @@ import android.os.StatFs
 import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -87,10 +90,16 @@ object Thumbs {
     }
 }
 
+/** A file viewer shown full-screen as an overlay in the activity (not a Dialog window, which on some phones leaves gaps at the edges). */
+object ViewerOverlay {
+    var current by mutableStateOf<Triple<Viewer, () -> Unit, FmController>?>(null)
+}
+
 @Composable
 private fun FullScreen(title: String, onClose: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, content: @Composable BoxScope.() -> Unit) {
-    Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+    BackHandler(onBack = onClose)
+    run {
+        Box(Modifier.fillMaxSize().background(Color.Black).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}) {
             content()
             MetalHeaderBox(Modifier.align(Alignment.TopCenter).statusBarsPadding()) {
                 Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {

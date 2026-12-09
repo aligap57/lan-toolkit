@@ -78,12 +78,18 @@ object CastMedia {
 }
 
 /** One file to cast: a phone file, or a file on a remote share proxied through the phone. */
-class CastItem(val name: String, val size: Long, val localPath: String? = null, val spec: ConnSpec? = null, val remote: RFile? = null) {
+class CastItem(val name: String, val size: Long, val localPath: String? = null, val spec: ConnSpec? = null, val remote: RFile? = null, val contentUri: android.net.Uri? = null) {
     val token: String = UUID.randomUUID().toString().replace("-", "").take(16)
     val mime: String = CastMedia.mime(name) ?: "application/octet-stream"
     val kind: MediaKind = CastMedia.kind(name) ?: MediaKind.VIDEO
     fun open(ctx: Context, offset: Long): InputStream {
         if (localPath != null) return java.io.FileInputStream(localPath).also { it.channel.position(offset) }
+        if (contentUri != null) {
+            val pfd = ctx.contentResolver.openFileDescriptor(contentUri, "r") ?: throw java.io.IOException("cannot open")
+            val fis = java.io.FileInputStream(pfd.fileDescriptor)
+            runCatching { fis.channel.position(offset) }
+            return object : java.io.FilterInputStream(fis) { override fun close() { runCatching { super.close() }; runCatching { pfd.close() } } }
+        }
         val fs = spec!!.connect(ctx)
         val ins = try { fs.openAt(remote!!, offset) } catch (e: Throwable) { runCatching { fs.close() }; throw e }
         return object : java.io.FilterInputStream(ins) { override fun close() { runCatching { super.close() }; runCatching { fs.close() } } }

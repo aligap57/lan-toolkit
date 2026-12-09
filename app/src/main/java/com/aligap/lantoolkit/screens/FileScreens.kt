@@ -98,6 +98,18 @@ fun DlnaScreen(@Suppress("UNUSED_PARAMETER") args: ToolArgs) {
     var playing by remember { mutableStateOf<String?>(null) }
     var castUrl by remember { mutableStateOf("") }
     var volume by remember { mutableStateOf(30f) }
+    // phone file -> served by the local media server (same as "Play on device") and cast to the selected renderer
+    val phonePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) t.run {
+            runCatching { ctx.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            val (name, size0) = uriName(ctx, uri)
+            val size = if (size0 > 0) size0 else runCatching { ctx.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L }.getOrDefault(-1L)
+            val item = CastItem(name, size, contentUri = uri)
+            MediaServer.register(listOf(item)); MediaServer.start(ctx)
+            val ip = NetInfo.snapshot(ctx).ip ?: throw IllegalStateException(ctx.getString(R.string.cast_need_wifi))
+            renderer?.let { Dlna.cast(it, MediaServer.url(ip, item), name, item.mime) }
+        }
+    }
     fun open(s: Dlna.Server, id: String, title: String) { t.run { items = Dlna.browse(s, id); stack += id to title } }
     LaunchedEffect(Unit) { t.run { val (s, r) = Dlna.discover(ctx); servers = s; renderers = r } }
     BackHandler(server != null) { if (stack.size > 1) { stack.removeAt(stack.lastIndex); val (id, _) = stack.removeAt(stack.lastIndex); server?.let { open(it, id, "") } } else { server = null; stack.clear(); items = emptyList() } }
@@ -115,6 +127,7 @@ fun DlnaScreen(@Suppress("UNUSED_PARAMETER") args: ToolArgs) {
                 if (r.rcUrl != null) Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.VolumeUp, null); Slider(volume, { volume = it }, valueRange = 0f..100f, onValueChangeFinished = { t.run { Dlna.volume(r, volume.toInt()) } }) }
                 Field(castUrl, { castUrl = it }, stringResource(R.string.dlna_cast_url))
                 MetalButton(stringResource(R.string.cast), { t.run { Dlna.cast(r, castUrl.trim(), castUrl.substringAfterLast('/'), mimeOf(castUrl)) } }, enabled = castUrl.isNotBlank())
+                MetalOutlinedButton(stringResource(R.string.dlna_choose_phone), { phonePicker.launch(arrayOf("video/*", "audio/*", "image/*")) }, icon = Icons.Filled.PhoneAndroid)
                 if (Servers.http != null && Shares.files.isNotEmpty()) {
                     Note(stringResource(R.string.dlna_cast_shared))
                     Shares.files.forEachIndexed { i, sf -> TextButton({ t.run { Dlna.cast(r, "http://${NetInfo.snapshot(ctx).ip}:${Servers.httpPort}/f/$i/${Uri.encode(sf.name)}", sf.name, sf.mime) } }) { Text("⇪ ${sf.name}") } }
