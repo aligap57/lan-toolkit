@@ -98,6 +98,20 @@ object Dlna {
         Ssdp.soap(r.avtUrl, r.avtType, "SetAVTransportURI", listOf("InstanceID" to "0", "CurrentURI" to url, "CurrentURIMetaData" to meta))
         Ssdp.soap(r.avtUrl, r.avtType, "Play", listOf("InstanceID" to "0", "Speed" to "1"))
     }
+    data class Position(val relSec: Long?, val durSec: Long?, val title: String?, val state: String?)
+
+    /** Position/duration/title/transport state of whatever the renderer is playing; null fields when the renderer doesn't report them. */
+    fun position(r: Renderer): Position {
+        val pi = runCatching { Ssdp.soap(r.avtUrl, r.avtType, "GetPositionInfo", listOf("InstanceID" to "0")) }.getOrNull()
+        val st = runCatching { Ssdp.soap(r.avtUrl, r.avtType, "GetTransportInfo", listOf("InstanceID" to "0")) }.getOrNull()
+        fun tag(xml: String?, t: String) = xml?.let { Regex("<(?:\\w+:)?$t>(.*?)</(?:\\w+:)?$t>", RegexOption.DOT_MATCHES_ALL).find(it)?.groupValues?.get(1) }
+        val meta = xmlUnescape(tag(pi, "TrackMetaData") ?: "")
+        val title = Regex("<dc:title>(.*?)</dc:title>", RegexOption.DOT_MATCHES_ALL).find(meta)?.groupValues?.get(1)?.let { xmlUnescape(it) }?.trim()?.ifBlank { null }
+        return Position(CastMedia.parseHms(tag(pi, "RelTime")), CastMedia.parseHms(tag(pi, "TrackDuration"))?.takeIf { it > 0 }, title, tag(st, "CurrentTransportState")?.trim())
+    }
+
+    fun seek(r: Renderer, sec: Long) = Ssdp.soap(r.avtUrl, r.avtType, "Seek", listOf("InstanceID" to "0", "Unit" to "REL_TIME", "Target" to CastMedia.hms(sec.coerceAtLeast(0))))
+
     fun control(r: Renderer, action: String) = Ssdp.soap(r.avtUrl, r.avtType, action, listOf("InstanceID" to "0") + if (action == "Play") listOf("Speed" to "1") else emptyList())
     fun volume(r: Renderer, v: Int) { if (r.rcUrl != null && r.rcType != null) Ssdp.soap(r.rcUrl, r.rcType, "SetVolume", listOf("InstanceID" to "0", "Channel" to "Master", "DesiredVolume" to v.toString())) }
 }

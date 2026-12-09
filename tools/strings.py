@@ -256,6 +256,8 @@ S = {
 "upd_open_settings": ("Open settings", "باز کردن تنظیمات"),
 "dlna_choose_phone": ("Choose from phone", "انتخاب از گوشی"),
 "vp_resize": ("Fit / fill / zoom", "جا شدن / پر کردن / بزرگ‌نمایی"), "vp_rotate": ("Rotate", "چرخش"), "mp_next": ("Next", "بعدی"),
+"upd_whats_new": ("What's new in %1$s", "تازه‌های نسخه %1$s"), "upd_notes_unavailable": ("Release notes unavailable (offline?)", "توضیحات این نسخه در دسترس نیست (اینترنت؟)"), "upd_no_notes": ("No release notes", "توضیحاتی ثبت نشده"),
+"dlna_state": ("State: %1$s", "وضعیت: %1$s"),
 }
 
 def esc(s):

@@ -1,6 +1,12 @@
 package com.aligap.lantoolkit.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.*
+
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -118,9 +124,8 @@ fun UpdateDialog(rel: ReleaseInfo, onDismiss: () -> Unit) {
         title = { Column { Text(stringResource(R.string.upd_title)); Text(stringResource(R.string.upd_version_line, BuildConfig.VERSION_NAME, rel.tag.trimStart('v', 'V')), style = MaterialTheme.typography.bodySmall, color = Mtf.Highlight) } },
         text = {
             Column(Modifier.fillMaxWidth()) {
-                Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
-                    Text(notes, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content))
-                }
+                NotesBox(notes)
+                if (notes.text.isBlank()) Text(stringResource(R.string.upd_no_notes), style = MaterialTheme.typography.bodySmall, color = Color(0xFF9A9CA4))
                 when (val p = phase) {
                     is Phase.Downloading -> {
                         Column(Modifier.padding(top = 12.dp)) {
@@ -147,6 +152,28 @@ fun UpdateDialog(rel: ReleaseInfo, onDismiss: () -> Unit) {
                 TextButton({ Updater.skip(ctx, rel.tag); onDismiss() }) { Text(stringResource(R.string.upd_skip), color = Color(0xFF9A9CA4)) }
             }
         })
+}
+
+/** Scrollable release-notes block (fixed max height, always bounded) with a visible scrollbar on the side. */
+@Composable
+fun NotesBox(notes: AnnotatedString, maxHeight: androidx.compose.ui.unit.Dp = 280.dp) {
+    val scroll = rememberScrollState()
+    if (notes.text.isBlank()) return
+    Box(Modifier.fillMaxWidth().heightIn(max = maxHeight)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(end = 10.dp)) {
+            Text(notes, style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content), color = Color(0xFFF4F4F6))
+        }
+        if (scroll.maxValue > 0 && scroll.maxValue != Int.MAX_VALUE) {
+            androidx.compose.foundation.Canvas(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(4.dp).padding(vertical = 2.dp)) {
+                val total = size.height
+                val content = total + scroll.maxValue
+                val thumb = (total * total / content).coerceAtLeast(24.dp.toPx()).coerceAtMost(total)
+                val y = (total - thumb) * (scroll.value.toFloat() / scroll.maxValue)
+                drawRoundRect(Color(0xFF3A3F47), cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.width / 2))
+                drawRoundRect(Mtf.Accent, topLeft = Offset(0f, y), size = Size(size.width, thumb), cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.width / 2))
+            }
+        }
+    }
 }
 
 /** Settings: "Check for updates" row (current version + last result) and the automatic-check switch. */
@@ -185,5 +212,37 @@ fun UpdateSettings() {
     }
     MetalCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         SwitchRow(stringResource(R.string.upd_auto), auto, { auto = it; Prefs.putBool(ctx, "update_auto", it) }, stringResource(R.string.upd_auto_sub))
+    }
+}
+
+/** Settings › Updates: "What's new" in the installed version, fetched by tag. */
+@Composable
+fun WhatsNewSettings() {
+    val ctx = LocalContext.current
+    val persian = ctx.resources.configuration.locales[0].language == "fa"
+    var open by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(false) }
+    var rel by remember { mutableStateOf<ReleaseInfo?>(null) }
+    var tried by remember { mutableStateOf(false) }
+    LaunchedEffect(open) {
+        if (open && !tried) { loading = true; rel = Updater.installedNotes(); loading = false; tried = true }
+    }
+    MetalCard(Modifier.fillMaxWidth().padding(top = 8.dp), onClick = { open = !open }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.upd_whats_new, BuildConfig.VERSION_NAME), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = Mtf.Highlight)
+        }
+        if (open) {
+            VGap(6.dp)
+            val r = rel
+            when {
+                loading -> Text(stringResource(R.string.upd_checking), style = MaterialTheme.typography.bodySmall, color = Mtf.Highlight)
+                r == null -> Text(stringResource(R.string.upd_notes_unavailable), style = MaterialTheme.typography.bodySmall, color = Color(0xFF9A9CA4))
+                else -> {
+                    val notes = remember(r, persian) { renderNotes(Updater.notesFor(r.body, persian)) }
+                    if (notes.text.isBlank()) Text(stringResource(R.string.upd_no_notes), style = MaterialTheme.typography.bodySmall, color = Color(0xFF9A9CA4)) else NotesBox(notes, 320.dp)
+                }
+            }
+        }
     }
 }

@@ -1,4 +1,10 @@
 package com.aligap.lantoolkit.screens
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
@@ -124,6 +130,7 @@ fun DlnaScreen(@Suppress("UNUSED_PARAMETER") args: ToolArgs) {
                 ButtonRow {
                     MetalOutlinedButton("▶", { t.run { Dlna.control(r, "Play") } }); MetalOutlinedButton("⏸", { t.run { Dlna.control(r, "Pause") } }); MetalOutlinedButton("⏹", { t.run { Dlna.control(r, "Stop") } })
                 }
+                DlnaSeekBar(r)
                 if (r.rcUrl != null) Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.VolumeUp, null); Slider(volume, { volume = it }, valueRange = 0f..100f, onValueChangeFinished = { t.run { Dlna.volume(r, volume.toInt()) } }) }
                 Field(castUrl, { castUrl = it }, stringResource(R.string.dlna_cast_url))
                 MetalButton(stringResource(R.string.cast), { t.run { Dlna.cast(r, castUrl.trim(), castUrl.substringAfterLast('/'), mimeOf(castUrl)) } }, enabled = castUrl.isNotBlank())
@@ -270,5 +277,73 @@ fun ShareServerScreen(@Suppress("UNUSED_PARAMETER") args: ToolArgs) {
         }
         Note(stringResource(R.string.share_note))
         OutputBox(log, minHeight = 60)
+    }
+}
+
+private fun clock(sec: Long): String {
+    val s = sec.coerceAtLeast(0)
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}
+
+/**
+ * Seek bar + elapsed / total time for the selected DLNA renderer. Polls AVTransport GetPositionInfo about every second while the
+ * screen is visible; dragging seeks (REL_TIME) on release. Hidden when the renderer doesn't report a position.
+ */
+@Composable
+private fun DlnaSeekBar(r: Dlna.Renderer) {
+    val scope = rememberCoroutineScope()
+    var visible by remember { mutableStateOf(false) }
+    WhileVisible({ visible = true }, { visible = false })
+    var rel by remember(r) { mutableStateOf<Long?>(null) }
+    var dur by remember(r) { mutableStateOf<Long?>(null) }
+    var title by remember(r) { mutableStateOf<String?>(null) }
+    var state by remember(r) { mutableStateOf<String?>(null) }
+    var unsupported by remember(r) { mutableStateOf(false) }
+    var fails by remember(r) { mutableIntStateOf(0) }
+    var drag by remember(r) { mutableStateOf<Float?>(null) }
+    var holdUntil by remember(r) { mutableLongStateOf(0L) }
+
+    suspend fun refresh() {
+        val p = withContext(Dispatchers.IO) { runCatching { Dlna.position(r) }.getOrNull() }
+        if (p == null) return
+        if (p.relSec == null && p.durSec == null) { if (++fails >= 3) unsupported = true } else { fails = 0; unsupported = false }
+        if (System.currentTimeMillis() >= holdUntil) rel = p.relSec ?: rel
+        dur = p.durSec ?: dur
+        title = p.title ?: title
+        state = p.state ?: state
+    }
+    LaunchedEffect(r, visible) {
+        if (!visible) return@LaunchedEffect
+        while (true) { refresh(); delay(1000) }
+    }
+    if (unsupported) return
+    val d = dur
+    val shown = drag?.toLong() ?: rel
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        if (!title.isNullOrBlank() || !state.isNullOrBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title ?: "", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Content))
+            state?.let { Text(it.lowercase().replaceFirstChar { c -> c.uppercase() }, style = MaterialTheme.typography.labelSmall, color = Mtf.Highlight) }
+        }
+        if (d != null && d > 0) {
+            Slider((shown ?: 0L).toFloat().coerceIn(0f, d.toFloat()), { drag = it }, valueRange = 0f..d.toFloat(),
+                onValueChangeFinished = {
+                    val target = drag?.toLong()
+                    drag = null
+                    if (target != null) { rel = target; holdUntil = System.currentTimeMillis() + 2500; scope.launch { withContext(Dispatchers.IO) { runCatching { Dlna.seek(r, target) } } } }
+                },
+                colors = SliderDefaults.colors(thumbColor = Mtf.Accent, activeTrackColor = Mtf.Accent, inactiveTrackColor = Color(0xFF2A2E35)))
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(shown?.let { clock(it) } ?: "--:--", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            IconButton({
+                val t = ((rel ?: 0L) - 10).coerceAtLeast(0); rel = t; holdUntil = System.currentTimeMillis() + 2500
+                scope.launch { withContext(Dispatchers.IO) { runCatching { Dlna.seek(r, t) } } }
+            }, enabled = d != null && d > 0) { Icon(Icons.Filled.Replay10, "-10s", tint = Color.White) }
+            IconButton({
+                val t = ((rel ?: 0L) + 10).let { if (d != null && d > 0) it.coerceAtMost(d) else it }; rel = t; holdUntil = System.currentTimeMillis() + 2500
+                scope.launch { withContext(Dispatchers.IO) { runCatching { Dlna.seek(r, t) } } }
+            }, enabled = d != null && d > 0) { Icon(Icons.Filled.Forward10, "+10s", tint = Color.White) }
+            Text(d?.let { clock(it) } ?: "--:--", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        }
     }
 }

@@ -49,4 +49,19 @@ class UpdaterTest {
         assertEquals("v1.3.0", r.tag); assertEquals("https://e/a.apk", r.apkUrl); assertEquals(123L, r.apkSize)
         assertNull(Updater.parseRelease("{}")); assertNull(Updater.parseRelease("not json"))
     }
+    @Test fun realLatestReleaseNotes() {
+        val json = javaClass.classLoader!!.getResource("latest_release_1.3.1.json")!!.readText()
+        val r = Updater.parseRelease(json)!!
+        assertEquals("v1.3.1", r.tag)
+        assertTrue(r.body.isNotBlank())
+        for (fa in listOf(false, true)) {
+            val n = Updater.notesFor(r.body, fa)
+            assertTrue("notes empty fa=$fa", n.isNotBlank())
+            val bullets = n.lines().count { it.trimStart().startsWith("- ") }
+            assertTrue("bullets fa=$fa: $bullets", bullets >= 10)
+            assertFalse(n.contains("<div")); assertFalse(n.contains("---"))
+        }
+        assertTrue(Updater.notesFor(r.body, false).contains("## Fixes"))
+        assertTrue(Updater.notesFor(r.body, true).contains("## اصلاحات"))
+    }
 }

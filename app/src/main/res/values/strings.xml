@@ -593,4 +593,8 @@
     <string name="vp_resize">Fit / fill / zoom</string>
     <string name="vp_rotate">Rotate</string>
     <string name="mp_next">Next</string>
+    <string name="upd_whats_new">What\'s new in %1$s</string>
+    <string name="upd_notes_unavailable">Release notes unavailable (offline?)</string>
+    <string name="upd_no_notes">No release notes</string>
+    <string name="dlna_state">State: %1$s</string>
 </resources>

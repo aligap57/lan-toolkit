@@ -96,6 +96,19 @@ object Updater {
         catch (e: Exception) { CheckResult.Failed(e.message ?: e.javaClass.simpleName) }
     }
 
+    /** Release notes of the installed version (by tag v<versionName>, then <versionName>); null if unavailable. */
+    suspend fun installedNotes(): ReleaseInfo? = withContext(Dispatchers.IO) {
+        for (tag in listOf("v${BuildConfig.VERSION_NAME}", BuildConfig.VERSION_NAME)) {
+            val r = runCatching {
+                http.newCall(Request.Builder().url("https://api.github.com/repos/aligap57/lan-toolkit/releases/tags/$tag").header("Accept", "application/vnd.github+json").header("User-Agent", "LAN-Toolkit/${BuildConfig.VERSION_NAME}").build()).execute().use { resp ->
+                    if (resp.isSuccessful) parseRelease(resp.body?.string().orEmpty()) else null
+                }
+            }.getOrNull()
+            if (r != null) return@withContext r
+        }
+        null
+    }
+
     fun autoEnabled(ctx: Context) = Prefs.bool(ctx, "update_auto", true)
     fun skipped(ctx: Context) = Prefs.get(ctx, "update_skip", "")
     fun skip(ctx: Context, tag: String) = Prefs.put(ctx, "update_skip", tag)
@@ -108,6 +121,23 @@ object Updater {
         val r = check()
         if (r !is CheckResult.Offline) Prefs.put(ctx, "update_last", now.toString())
         return (r as? CheckResult.Available)?.release?.takeIf { it.tag != skipped(ctx) }
+    }
+
+    /**
+     * Deletes downloaded update APKs in cacheDir/update whose version is not newer than the installed app
+     * (i.e. the update was installed, or is stale). Version comes from the APK itself, falling back to the file name.
+     */
+    @Suppress("DEPRECATION")
+    fun cleanupDownloads(ctx: Context) {
+        val dir = File(ctx.cacheDir, "update")
+        val files = dir.listFiles() ?: return
+        val installed = BuildConfig.VERSION_NAME
+        for (f in files) {
+            if (!f.isFile) continue
+            val fromApk = if (f.name.endsWith(".apk", true)) runCatching { ctx.packageManager.getPackageArchiveInfo(f.path, 0)?.versionName }.getOrNull() else null
+            val v = fromApk ?: Regex("""(\d+(?:\.\d+)+)""").find(f.name)?.groupValues?.get(1)
+            if (v == null || !isNewer(v, installed)) f.delete()
+        }
     }
 
     // ------------------------------------------------------------ download / verify / install

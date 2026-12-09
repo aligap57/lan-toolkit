@@ -593,4 +593,8 @@
     <string name="vp_resize">جا شدن / پر کردن / بزرگ‌نمایی</string>
     <string name="vp_rotate">چرخش</string>
     <string name="mp_next">بعدی</string>
+    <string name="upd_whats_new">تازه‌های نسخه %1$s</string>
+    <string name="upd_notes_unavailable">توضیحات این نسخه در دسترس نیست (اینترنت؟)</string>
+    <string name="upd_no_notes">توضیحاتی ثبت نشده</string>
+    <string name="dlna_state">وضعیت: %1$s</string>
 </resources>

@@ -11,6 +11,7 @@ class LanApp : Application(), coil3.SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         com.aligap.lantoolkit.data.Playback.app = applicationContext
+        Thread { runCatching { com.aligap.lantoolkit.data.Updater.cleanupDownloads(applicationContext) } }.start()
         if (BuildConfig.DEBUG) android.os.StrictMode.setThreadPolicy(android.os.StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().detectNetwork().penaltyLog().build())
         // English is the default UI language unless the user picked another one in Settings.
         val lang = Prefs.get(this, "lang", "en")
