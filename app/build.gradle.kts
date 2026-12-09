@@ -19,8 +19,8 @@ android {
         applicationId = "com.aligap.lantoolkit"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.1.2"
+        versionCode = 5
+        versionName = "1.2.0"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -93,5 +93,11 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.slf4j:slf4j-nop:2.0.16")
 
+    implementation("net.jthink:jaudiotagger:3.0.1")
+    implementation("io.coil-kt.coil3:coil-compose:3.0.4")
+    implementation("io.coil-kt.coil3:coil-video:3.0.4")
+    implementation("me.saket.telephoto:zoomable-image-coil3:0.14.0")
+
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

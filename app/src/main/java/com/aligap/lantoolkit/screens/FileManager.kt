@@ -60,6 +60,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -138,41 +139,74 @@ class PaneState(private val ctx: Context, private val scope: CoroutineScope, val
 
     fun savePrefs() { FmViewPrefs.save(ctx); Prefs.putBool(ctx, "fm_hidden", showHidden) }
 
-    // detail view: number of items inside folders, loaded lazily
+    // detail view: item counts inside folders and (phone) permissions, loaded lazily per visible row,
+    // cancellable (dropped when the folder changes), max 4 in parallel, cached per path.
     val childCounts = mutableStateMapOf<String, Int>()
+    val localPerms = mutableStateMapOf<String, String>()
+    private val infoGate = kotlinx.coroutines.sync.Semaphore(4)
+    private val infoJobs = HashMap<String, Job>()
     fun countChildren(f: RFile) {
         val fs = fs ?: return
-        if (!f.dir || childCounts.containsKey(f.path)) return
-        childCounts[f.path] = -1
-        scope.launch {
-            val n = runCatching { mutex.withLock { withContext(Dispatchers.IO) { fs.list(f.path).size } } }.getOrDefault(-2)
-            childCounts[f.path] = n
+        val needCount = f.dir && !childCounts.containsKey(f.path)
+        val needPerms = isLocal && f.perms.isEmpty() && !localPerms.containsKey(f.path)
+        if (!needCount && !needPerms) return
+        if (needCount) childCounts[f.path] = -1
+        if (needPerms) localPerms[f.path] = ""
+        infoJobs[f.path] = scope.launch {
+            try {
+                infoGate.withPermit {
+                    if (isLocal) withContext(Dispatchers.IO) {
+                        val jf = java.io.File(f.path)
+                        if (needPerms) { val pm = (if (f.dir) "d" else "-") + (if (jf.canRead()) "r" else "-") + if (jf.canWrite()) "w" else "-"; withContext(Dispatchers.Main) { localPerms[f.path] = pm } }
+                        if (needCount) { val n = jf.list()?.size ?: -2; withContext(Dispatchers.Main) { childCounts[f.path] = n } }
+                    } else if (needCount) {
+                        childCounts[f.path] = runCatching { mutex.withLock { withContext(Dispatchers.IO) { fs.list(f.path).size } } }.getOrDefault(-2)
+                    }
+                }
+            } catch (e: CancellationException) { if (childCounts[f.path] == -1) childCounts.remove(f.path); if (localPerms[f.path] == "") localPerms.remove(f.path); throw e }
+            finally { infoJobs.remove(f.path) }
         }
     }
+    fun permsOf(f: RFile): String = f.perms.ifEmpty { localPerms[f.path] ?: "" }
+    private fun cancelInfo() { infoJobs.values.toList().forEach { it.cancel() }; infoJobs.clear() }
 
-    fun visible(): List<RFile> {
-        var l = results ?: files
-        if (!showHidden) l = l.filter { !it.hidden }
-        if (filter.isNotBlank()) l = l.filter { it.name.contains(filter.trim(), true) }
-        val c: Comparator<RFile> = when (sort) {
-            FmSort.NAME -> compareBy { it.name.lowercase() }
-            FmSort.SIZE -> compareBy<RFile> { it.size }.thenBy { it.name.lowercase() }
-            FmSort.DATE -> compareBy<RFile> { it.modified }.thenBy { it.name.lowercase() }
-            FmSort.TYPE -> compareBy<RFile> { it.ext }.thenBy { it.name.lowercase() }
+    /** Filtered + sorted list for the UI; recomputed off the main thread (see PaneBody) whenever an input changes. */
+    var shown by mutableStateOf<List<RFile>>(emptyList())
+    private val rootPath by lazy { android.os.Environment.getExternalStorageDirectory().absolutePath.trimEnd('/') }
+
+    fun visible(): List<RFile> = computeVisible(results ?: files, showHidden, filter, sort, asc, path, results != null)
+
+    fun computeVisible(src: List<RFile>, hidden: Boolean, flt: String, sort: FmSort, asc: Boolean, path: String, isResults: Boolean): List<RFile> {
+        var l = src
+        if (!hidden) l = l.filter { !it.hidden }
+        val q = flt.trim()
+        if (q.isNotEmpty()) l = l.filter { it.name.contains(q, true) }
+        // precomputed sort keys (one lowercase() per file instead of per comparison)
+        class K(val f: RFile, val name: String, val ext: String)
+        val keyed = l.map { K(it, it.name.lowercase(), it.ext) }
+        val c: Comparator<K> = when (sort) {
+            FmSort.NAME -> compareBy { it.name }
+            FmSort.SIZE -> compareBy<K> { it.f.size }.thenBy { it.name }
+            FmSort.DATE -> compareBy<K> { it.f.modified }.thenBy { it.name }
+            FmSort.TYPE -> compareBy<K> { it.ext }.thenBy { it.name }
         }
-        val sorted = l.sortedWith(compareBy<RFile> { !it.dir }.then(if (asc) c else c.reversed()))
+        val sorted = keyed.sortedWith(compareBy<K> { !it.f.dir }.then(if (asc) c else c.reversed())).map { it.f }
         // internal storage root: DCIM, Download, Music pinned on top (ES File Explorer style), whatever the sort
-        if (!isLocal || results != null || java.io.File(path).absolutePath != java.io.File(android.os.Environment.getExternalStorageDirectory().absolutePath).absolutePath) return sorted
+        if (!isLocal || isResults || path.trimEnd('/') != rootPath) return sorted
         val pinned = PINNED_ROOT_FOLDERS.mapNotNull { n -> sorted.firstOrNull { it.dir && it.name == n } }
         return pinned + sorted.filter { f -> pinned.none { it.path == f.path } }
     }
+
+    // previously visited folders, shown instantly while the fresh listing loads in the background
+    private val listCache = object : LinkedHashMap<String, List<RFile>>(32, 0.75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, List<RFile>>?) = size > 40 }
 
     /** Runs [block] on IO with this pane's connection (serialised: FTP/SFTP clients aren't thread-safe). */
     fun io(msg: String? = null, block: suspend (RemoteFs) -> Unit) {
         val f = fs ?: return
         scope.launch {
             loading = true; error = null; if (msg != null) status = msg
-            try { mutex.withLock { withContext(Dispatchers.IO) { block(f) } } }
+            // the phone's file system is thread-safe: no need to queue behind other work (e.g. lazy folder counts)
+            try { if (f.isLocal) withContext(Dispatchers.IO) { block(f) } else mutex.withLock { withContext(Dispatchers.IO) { block(f) } } }
             catch (e: CancellationException) { throw e }
             catch (e: Throwable) { error = (e.message ?: e.javaClass.simpleName).take(300) }
             finally { loading = false; if (msg != null && status == msg) status = null }
@@ -199,8 +233,28 @@ class PaneState(private val ctx: Context, private val scope: CoroutineScope, val
         }
     }
 
-    fun open(p: String) = io { f -> val l = f.list(p); withContext(Dispatchers.Main) { files = l; path = p; selection = emptySet(); results = null; filter = ""; filtering = false } }
-    fun refresh() { if (fs != null && results == null) io { f -> val l = f.list(path); withContext(Dispatchers.Main) { files = l; selection = selection.filter { s -> l.any { it.path == s } }.toSet() } } }
+    private var openJob: Job? = null
+    fun open(p: String) {
+        val f = fs ?: return
+        cancelInfo()
+        val cached = synchronized(listCache) { listCache[p] }
+        if (cached != null) { files = cached; path = p; selection = emptySet(); results = null; filter = ""; filtering = false }
+        openJob?.cancel()
+        openJob = scope.launch {
+            loading = true; error = null
+            try {
+                val l = if (f.isLocal) withContext(Dispatchers.IO) { f.list(p) } else mutex.withLock { withContext(Dispatchers.IO) { f.list(p) } }
+                synchronized(listCache) { listCache[p] = l }
+                if (cached == null || cached != l || path != p) {
+                    if (path != p) { selection = emptySet(); results = null; filter = ""; filtering = false }
+                    files = l; path = p
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Throwable) { error = (e.message ?: e.javaClass.simpleName).take(300) }
+            finally { loading = false }
+        }
+    }
+    fun refresh() { if (fs != null && results == null) io { f -> val l = f.list(path); synchronized(listCache) { listCache[path] = l }; withContext(Dispatchers.Main) { files = l; selection = selection.filter { s -> l.any { it.path == s } }.toSet() } } }
     fun up(): Boolean { val p = fs?.parent(path) ?: return false; open(p); return true }
     fun disconnect() { val old = fs; fs = null; spec = null; files = emptyList(); selection = emptySet(); results = null; if (old != null) Thread { runCatching { old.close() } }.start() }
     fun close() { val old = fs; if (old != null) Thread { runCatching { old.close() } }.start() }
@@ -258,6 +312,24 @@ class FmController(val ctx: Context, val scope: CoroutineScope) {
     var sheet by mutableStateOf<Pair<PaneState, RFile>?>(null)
     var dialog by mutableStateOf<FmDialog?>(null)
     var viewer by mutableStateOf<Viewer?>(null)
+    var cast by mutableStateOf<Pair<List<com.aligap.lantoolkit.net.CastItem>, Int>?>(null)
+    private fun castItem(p: PaneState, f: RFile) =
+        if (p.isLocal) com.aligap.lantoolkit.net.CastItem(f.name, f.size, localPath = f.path) else com.aligap.lantoolkit.net.CastItem(f.name, f.size, spec = p.spec, remote = f)
+    /** "Play on device": one file (audio/images queue the folder's same-kind files) or a multi-selection as a queue. */
+    fun playOnDevice(p: PaneState, files: List<RFile>) {
+        val media = files.filter { !it.dir && com.aligap.lantoolkit.net.CastMedia.isMedia(it.name) }
+        if (media.isEmpty()) { toast(ctx, ctx.getString(R.string.cast_no_media)); return }
+        if (!p.isLocal && p.spec == null) { toast(ctx, ctx.getString(R.string.cast_no_media)); return }
+        if (media.size == 1) {
+            val f = media[0]; val k = com.aligap.lantoolkit.net.CastMedia.kind(f.name)
+            if (k != com.aligap.lantoolkit.net.MediaKind.VIDEO) {
+                val sib = p.visible().filter { !it.dir && com.aligap.lantoolkit.net.CastMedia.kind(it.name) == k }
+                val i = sib.indexOfFirst { it.path == f.path }
+                if (i >= 0 && sib.size > 1) { cast = sib.map { castItem(p, it) } to i; return }
+            }
+        }
+        cast = media.map { castItem(p, it) } to 0
+    }
     var goto by mutableStateOf<Int?>(null)
     fun other(p: PaneState) = if (p === local) remote else local
     private fun s(id: Int, vararg a: Any) = ctx.getString(id, *a)
@@ -325,7 +397,9 @@ class FmController(val ctx: Context, val scope: CoroutineScope) {
             val file = File(f.path)
             when {
                 forceWith -> openWith(file)
-                isImage(f.name) -> { val imgs = p.visible().filter { !it.dir && isImage(it.name) }; viewer = Viewer.Images(imgs.map { File(it.path) }, imgs.indexOfFirst { it.path == f.path }.coerceAtLeast(0)) }
+                isImage(f.name) -> { val imgs = p.visible().filter { !it.dir && isImage(it.name) }; viewer = Viewer.Images(imgs.map { File(it.path) }, imgs.indexOfFirst { it.path == f.path }.coerceAtLeast(0), imgs.map { it.modified }) }
+                mimeOf(f.name).startsWith("audio") -> { val songs = p.visible().filter { !it.dir && mimeOf(it.name).startsWith("audio") }
+                    viewer = Viewer.Music(songs.map { File(it.path) }, songs.indexOfFirst { it.path == f.path }.coerceAtLeast(0)) }
                 isMedia(f.name) -> viewer = Viewer.Media(Uri.fromFile(file).toString(), f.name)
                 isTextFile(f.name) -> viewer = Viewer.Text(file, f.name, null)
                 Archive.isArchive(f.name) -> dialog = FmDialog.Extract(p, f)
@@ -424,6 +498,7 @@ fun FileManagerScreen(args: ToolArgs, proto: String? = null) {
 
     c.sheet?.let { (p, f) -> FileSheet(c, p, f) }
     c.dialog?.let { FmDialogs(c, it) }
+    c.cast?.let { (items, start) -> CastPickerDialog(items, start) { c.cast = null } }
     c.viewer?.let { v -> ViewerHost(v, c) { c.viewer = null } }
 }
 
@@ -473,15 +548,57 @@ private fun ClipboardBar(c: FmController, target: PaneState) {
 }
 
 @Composable
-private fun TransferStrip(jobs: List<TransferJob>, onClick: () -> Unit) {
-    val j = jobs.firstOrNull { it.progress.value.state == TState.RUNNING } ?: return
+private fun TransferStrip(jobs: List<TransferJob>, onOpen: () -> Unit) {
+    val live = jobs.filter { val st = it.progress.value.state; st == TState.RUNNING || st == TState.QUEUED }
+    val j = live.firstOrNull { it.progress.value.state == TState.RUNNING } ?: live.firstOrNull() ?: return
     val p by j.progress.collectAsState()
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp).clickable(onClick = onClick)) {
+    var expanded by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(16.dp)).background(CardBrush).metallicBorder(RoundedCornerShape(16.dp), 1.dp)
+        .clickable { expanded = !expanded }.padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(j.title, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(speedEta(p), style = MaterialTheme.typography.bodySmall, color = Mtf.Accent)
+            Icon(if (j.move) Icons.Filled.ContentCut else if (j.dst.isLocal) Icons.Filled.Download else Icons.Filled.Upload, null, tint = Mtf.Accent, modifier = Modifier.size(20.dp)); Gap(8.dp)
+            Column(Modifier.weight(1f)) {
+                Text(p.current.ifBlank { j.title }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(stringResource(R.string.fm_item_of, (p.files + if (p.state == TState.RUNNING && p.files < p.totalFiles) 1 else 0).coerceAtLeast(1), p.totalFiles.coerceAtLeast(j.items.size)) +
+                    "  →  " + j.dst.label + (if (live.size > 1) "  ·  +${live.size - 1}" else ""), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text("${(p.fraction * 100).toInt()}%", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Mtf.Accent)
+            IconButton({ Transfers.setPaused(j, !p.paused) }, Modifier.size(34.dp), enabled = p.state == TState.RUNNING) {
+                Icon(if (p.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, stringResource(if (p.paused) R.string.fm_resume else R.string.fm_pause), Modifier.size(20.dp))
+            }
+            IconButton({ Transfers.cancel(j) }, Modifier.size(34.dp)) { Icon(Icons.Filled.Close, stringResource(R.string.cancel), Modifier.size(20.dp), tint = Mtf.Danger) }
+            Icon(if (expanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess, null, Modifier.size(20.dp), tint = Mtf.Highlight)
         }
-        LinearProgressIndicator({ p.fraction }, Modifier.fillMaxWidth().padding(top = 3.dp).height(3.dp).clip(CircleShape), color = Mtf.Accent, trackColor = Color(0xFF1A1C20))
+        LinearProgressIndicator({ p.fraction }, Modifier.fillMaxWidth().padding(top = 5.dp).height(5.dp).clip(CircleShape), color = if (p.paused) Mtf.Warn else Mtf.Accent, trackColor = Color(0xFF1A1C20))
+        Row(Modifier.padding(top = 4.dp)) {
+            Text("${fmtBytes(p.done)} / ${fmtBytes(p.total)}", style = MaterialTheme.typography.labelSmall, color = Mtf.Highlight, modifier = Modifier.weight(1f))
+            Text(if (p.paused) stringResource(R.string.fm_paused) else if (p.state == TState.QUEUED) stringResource(R.string.fm_queued) else speedEta(p),
+                style = MaterialTheme.typography.labelSmall, color = if (p.paused) Mtf.Warn else Mtf.Accent, fontWeight = FontWeight.Bold)
+        }
+        if (expanded) {
+            HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Color(0xFF1C1E22))
+            Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) { jobs.reversed().forEach { TransferCard(it) } }
+            TextButton(onOpen, Modifier.align(Alignment.End)) { Text(stringResource(R.string.fm_open_transfers), color = Mtf.Accent) }
+        }
+    }
+}
+
+/** Placeholder row in the destination list for the file currently being written there. */
+@Composable
+private fun IncomingRow(j: TransferJob) {
+    val p by j.progress.collectAsState()
+    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(Mtf.ChipFill.copy(alpha = 0.45f)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator({ p.curFraction }, Modifier.size(34.dp), color = if (p.paused) Mtf.Warn else Mtf.Accent, strokeWidth = 3.dp, trackColor = Color(0xFF1A1C20))
+            Icon(Icons.Filled.Download, null, Modifier.size(16.dp), tint = Color.White)
+        }
+        Gap(10.dp)
+        Column(Modifier.weight(1f)) {
+            Text(p.current, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${fmtBytes(p.curDone)} / ${fmtBytes(p.curTotal)}  ·  " + if (p.paused) stringResource(R.string.fm_paused) else "${fmtBytes(p.speed.toLong())}/s",
+                style = MaterialTheme.typography.labelSmall, color = Mtf.Highlight)
+        }
+        Text("${(p.curFraction * 100).toInt()}%", style = MaterialTheme.typography.labelLarge, color = Mtf.Accent)
     }
 }
 
@@ -502,18 +619,32 @@ private fun Pane(c: FmController, p: PaneState, showToolbar: Boolean = true) {
 
 @Composable
 private fun PaneBody(c: FmController, p: PaneState, showToolbar: Boolean = true) {
-    val visible by remember(p) { derivedStateOf { p.visible() } }
+    LaunchedEffect(p, p.files, p.results, p.showHidden, p.filter, p.sort, p.asc, p.path) {
+        val src = p.results ?: p.files; val h = p.showHidden; val fl = p.filter; val so = p.sort; val a = p.asc; val pa = p.path; val r = p.results != null
+        p.shown = withContext(Dispatchers.Default) { p.computeVisible(src, h, fl, so, a, pa, r) }
+    }
+    val visible = p.shown
     val selMode = p.selection.isNotEmpty()
+    var showLoading by remember { mutableStateOf(false) }
+    LaunchedEffect(p.loading) { if (p.loading) { delay(150); showLoading = true } else showLoading = false }
+    val tjobs by Transfers.jobs.collectAsState()
+    var incoming: TransferJob? = null
+    tjobs.forEach { j -> key(j.id) {
+        val pr by j.progress.collectAsState()
+        if (incoming == null && pr.state == TState.RUNNING && pr.curTotal > 0 && pr.current.isNotEmpty() && pr.curDir.trimEnd('/') == p.path.trimEnd('/') &&
+            ((p.isLocal && j.dst.isLocal) || (!p.isLocal && j.dst == p.spec))) incoming = j
+    } }
+    val inc = incoming
     Column(Modifier.fillMaxSize()) {
         if (showToolbar) { if (selMode) SelectionBar(c, p, visible) else PaneToolbar(c, p) }
         if (showToolbar && (p.filtering || p.results != null)) SearchRow(p)
         if (p.results == null) Breadcrumbs(p) else Text(stringResource(R.string.fm_results, visible.size) + if (p.searching) " …" else "",
             style = MaterialTheme.typography.bodySmall, color = Mtf.Accent, modifier = Modifier.padding(vertical = 4.dp))
-        if (p.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = Mtf.Accent, trackColor = Color.Transparent) else Spacer(Modifier.height(2.dp))
+        if (showLoading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = Mtf.Accent, trackColor = Color.Transparent) else Spacer(Modifier.height(2.dp))
         p.status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         ErrorText(p.error)
         Box(Modifier.weight(1f)) {
-            if (visible.isEmpty() && !p.loading) Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            if (visible.isEmpty() && !p.loading && (p.results ?: p.files).none { p.showHidden || !it.hidden } ) Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Icon(Icons.Filled.FolderOpen, null, Modifier.size(56.dp), tint = Color(0xFF2A2E35))
                 Text(stringResource(R.string.empty_folder), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -523,12 +654,14 @@ private fun PaneBody(c: FmController, p: PaneState, showToolbar: Boolean = true)
                 val (cell, icon) = when (p.view) { FmView.LARGE_ICON -> 150.dp to 104.dp; FmView.SMALL_ICON -> 76.dp to 40.dp; else -> 104.dp to 64.dp }
                 LazyVerticalGrid(GridCells.Adaptive(cell), Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (inc != null) item(key = "incoming", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { IncomingRow(inc) }
                     items(visible, key = { it.path }) { f -> GridCell(p, f, f.path in p.selection, { click(f) }, { long(f) }, icon, p.view == FmView.SMALL_ICON) }
                 }
             } else {
                 val ls = rememberLazyListState()
                 LaunchedEffect(p.path) { ls.scrollToItem(0) }
                 LazyColumn(Modifier.fillMaxSize(), state = ls, contentPadding = PaddingValues(vertical = 4.dp)) {
+                    if (inc != null) item(key = "incoming") { IncomingRow(inc) }
                     items(visible, key = { it.path }) { f -> FileRow(p, f, selMode, f.path in p.selection, { click(f) }, { long(f) }, { c.sheet = p to f }, p.view) }
                 }
             }
@@ -631,6 +764,7 @@ private fun SelectionBar(c: FmController, p: PaneState, visible: List<RFile>) {
                 item(R.string.fm_invert, Icons.Filled.FlipToBack) { p.selection = visible.map { it.path }.toSet() - p.selection }
                 if (sel.size == 1) item(R.string.fm_rename, Icons.Filled.DriveFileRenameOutline) { c.dialog = FmDialog.Rename(p, sel[0]) }
                 if (sel.any { !it.dir }) item(R.string.fm_share, Icons.Filled.Share) { c.share(p, sel) }
+                if (sel.any { !it.dir && com.aligap.lantoolkit.net.CastMedia.isMedia(it.name) }) item(R.string.cast_play_on, Icons.Filled.Cast) { c.playOnDevice(p, sel); p.selection = emptySet() }
                 if (p.isLocal) item(R.string.fm_compress, Icons.Filled.FolderZip) { c.dialog = FmDialog.Zip(p, sel) }
                 if (sel.size == 1) item(R.string.fm_properties, Icons.Filled.Info) { c.dialog = FmDialog.Props(p, sel[0]) }
             }
@@ -690,12 +824,12 @@ private val fullDateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
 
 @Composable
 private fun detailSub(p: PaneState, f: RFile): String {
+    LaunchedEffect(f.path) { p.countChildren(f) }
     val sizeOrCount = if (f.dir) {
-        LaunchedEffect(f.path) { p.countChildren(f) }
         val n = p.childCounts[f.path]
         when { n == null || n == -1 -> "…"; n < 0 -> ""; else -> stringResource(R.string.fm_items, n) }
     } else fmtBytes(f.size)
-    return listOfNotNull(sizeOrCount.takeIf { it.isNotEmpty() }, f.perms.takeIf { it.isNotEmpty() }, f.modified.takeIf { it > 0 }?.let { fullDateFmt.format(Date(it)) }).joinToString("  ·  ")
+    return listOfNotNull(sizeOrCount.takeIf { it.isNotEmpty() }, p.permsOf(f).takeIf { it.isNotEmpty() }, f.modified.takeIf { it > 0 }?.let { fullDateFmt.format(Date(it)) }).joinToString("  ·  ")
 }
 
 @Composable
@@ -730,11 +864,11 @@ private fun FileRow(p: PaneState, f: RFile, selMode: Boolean, selected: Boolean,
 
 @Composable
 private fun detailCols(p: PaneState, f: RFile): Triple<String, String, String> {
+    LaunchedEffect(f.path) { p.countChildren(f) }
     val count = if (f.dir) {
-        LaunchedEffect(f.path) { p.countChildren(f) }
         when (val n = p.childCounts[f.path]) { null, -1 -> "…"; -2 -> ""; else -> "$n" }
     } else fmtBytes(f.size)
-    return Triple(count, f.perms, f.modified.takeIf { it > 0 }?.let { fullDateFmt.format(Date(it)) } ?: "")
+    return Triple(count, p.permsOf(f), f.modified.takeIf { it > 0 }?.let { fullDateFmt.format(Date(it)) } ?: "")
 }
 
 @Composable
@@ -789,10 +923,12 @@ private fun specialFolderGlyph(name: String): ImageVector? = when (name.lowercas
 fun FileThumb(f: RFile, local: Boolean, size: androidx.compose.ui.unit.Dp) {
     val alpha = if (f.hidden) 0.45f else 1f
     if (local && !f.dir && (isImage(f.name) || isMedia(f.name) && mimeOf(f.name).startsWith("video"))) {
-        val px = with(androidx.compose.ui.platform.LocalDensity.current) { size.roundToPx() }.coerceAtLeast(96)
-        var bmp by remember(f.path) { mutableStateOf(Thumbs.cached(f.path)) }
-        LaunchedEffect(f.path) { if (bmp == null) bmp = withContext(Dispatchers.IO) { Thumbs.load(f.path, px) } }
-        bmp?.let { Image(it, null, Modifier.size(size).graphicsLayer { this.alpha = alpha }.clip(RoundedCornerShape(size * 0.16f)).border(1.dp, Color(0xFF3A3D42), RoundedCornerShape(size * 0.16f)), contentScale = androidx.compose.ui.layout.ContentScale.Crop); return }
+        val model = remember(f.path, f.modified) { com.aligap.lantoolkit.ui.LocalThumb(f.path, f.modified, f.size, !isImage(f.name)) }
+        val st by coil3.compose.rememberAsyncImagePainter(model).state.collectAsState()
+        if (st is coil3.compose.AsyncImagePainter.State.Success) {
+            Image((st as coil3.compose.AsyncImagePainter.State.Success).painter, null, Modifier.size(size).graphicsLayer { this.alpha = alpha }.clip(RoundedCornerShape(size * 0.16f)).border(1.dp, Color(0xFF3A3D42), RoundedCornerShape(size * 0.16f)), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            return
+        }
     }
     Box(Modifier.size(size).graphicsLayer { this.alpha = alpha }, contentAlignment = Alignment.Center) {
         if (f.dir) {
@@ -884,6 +1020,7 @@ private fun FileSheet(c: FmController, p: PaneState, f: RFile) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 18.dp)) {
             SheetRow(Icons.AutoMirrored.Filled.OpenInNew, stringResource(R.string.open)) { act { c.openFile(p, f) } }
             if (!f.dir) SheetRow(Icons.Filled.Apps, stringResource(R.string.fm_open_with)) { act { c.openFile(p, f, forceWith = true) } }
+            if (!f.dir && com.aligap.lantoolkit.net.CastMedia.isMedia(f.name)) SheetRow(Icons.Filled.Cast, stringResource(R.string.cast_play_on)) { act { c.playOnDevice(p, listOf(f)) } }
             SheetRow(if (p.isLocal) Icons.Filled.Upload else Icons.Filled.Download, if (p.isLocal) stringResource(R.string.fm_copy_to, other.label) else stringResource(R.string.fm_copy_to_phone)) { act { c.sendToOther(p, listOf(f)) } }
             SheetRow(Icons.Filled.ContentCopy, stringResource(R.string.fm_copy)) { act { c.toClipboard(p, listOf(f), false) } }
             SheetRow(Icons.Filled.ContentCut, stringResource(R.string.fm_cut)) { act { c.toClipboard(p, listOf(f), true) } }

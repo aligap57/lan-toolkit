@@ -62,8 +62,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 sealed interface Viewer {
-    data class Images(val files: List<File>, val start: Int) : Viewer
+    data class Images(val files: List<File>, val start: Int, val mtimes: List<Long> = emptyList()) : Viewer
     data class Media(val url: String, val title: String) : Viewer
+    data class Music(val files: List<File>, val start: Int) : Viewer
     /** [save] is called after the text was written back to [file]; null = local file (saved in place). */
     data class Text(val file: File, val title: String, val save: ((File) -> Unit)?) : Viewer
 }
@@ -107,6 +108,7 @@ private fun FullScreen(title: String, onClose: () -> Unit, actions: @Composable 
 fun ViewerHost(v: Viewer, c: FmController, onClose: () -> Unit) {
     when (v) {
         is Viewer.Images -> ImageViewer(v, c, onClose)
+        is Viewer.Music -> MusicPlayer(v.files, v.start, onClose)
         is Viewer.Media -> FullScreen(v.title, onClose) {
             Box(Modifier.fillMaxSize().padding(top = 64.dp).navigationBarsPadding(), contentAlignment = Alignment.Center) {
                 var err by remember { mutableStateOf<String?>(null) }
@@ -128,32 +130,32 @@ private fun ImageViewer(v: Viewer.Images, c: FmController, onClose: () -> Unit) 
             IconButton({ c.openWith(f) }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, stringResource(R.string.fm_open_with)) }
         }
     }) {
-        val px = LocalConfiguration.current.let { maxOf(it.screenWidthDp, it.screenHeightDp) } * 3
-        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { i ->
-            val f = v.files[i]
-            var bmp by remember(f.path) { mutableStateOf<ImageBitmap?>(null) }
-            LaunchedEffect(f.path) { bmp = withContext(Dispatchers.IO) { runCatching { Thumbs.decodeSampled(f.path, px)?.asImageBitmap() }.getOrNull() } }
-            var scale by remember { mutableFloatStateOf(1f) }
-            var offset by remember { mutableStateOf(Offset.Zero) }
-            Box(Modifier.fillMaxSize()
-                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { if (scale > 1f) { scale = 1f; offset = Offset.Zero } else scale = 2.5f }) }
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        do {
-                            val ev = awaitPointerEvent()
-                            if (ev.changes.size > 1 || scale > 1f) {
-                                scale = (scale * ev.calculateZoom()).coerceIn(1f, 8f)
-                                offset = if (scale > 1f) offset + ev.calculatePan() else Offset.Zero
-                                ev.changes.forEach { if (it.positionChanged()) it.consume() }
-                            }
-                        } while (ev.changes.any { it.pressed })
-                    }
-                }, contentAlignment = Alignment.Center) {
-                val b = bmp
-                if (b == null) CircularProgressIndicator(color = Mtf.Accent)
-                else Image(b, f.name, Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y }, contentScale = ContentScale.Fit)
+        val ctx = LocalContext.current
+        val cfg = LocalConfiguration.current
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val screen = remember(cfg) { with(density) { coil3.size.Size(cfg.screenWidthDp.dp.roundToPx(), cfg.screenHeightDp.dp.roundToPx()) } }
+        fun mt(f: File) = v.mtimes.getOrNull(v.files.indexOf(f)) ?: 0L
+        fun request(f: File) = coil3.request.ImageRequest.Builder(ctx).data(f)
+            .memoryCacheKey("full:${f.path}:${mt(f)}")
+            .placeholderMemoryCacheKey(com.aligap.lantoolkit.ui.thumbKey(f.path, mt(f)))
+            .size(screen).build()
+        // preload the neighbours (±2) so swiping shows a ready, screen-sized bitmap
+        LaunchedEffect(pager.settledPage) {
+            val loader = coil3.SingletonImageLoader.get(ctx)
+            listOf(1, -1, 2, -2).mapNotNull { v.files.getOrNull(pager.settledPage + it) }.forEach { f ->
+                loader.enqueue(coil3.request.ImageRequest.Builder(ctx).data(com.aligap.lantoolkit.ui.LocalThumb(f.path, mt(f), 0, false)).build())
+                loader.enqueue(request(f))
             }
+        }
+        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 2, key = { v.files[it].path }) { i ->
+            val f = v.files[i]
+            val req = remember(f.path) { request(f) }
+            // telephoto: pinch/double-tap zoom with sub-sampled tiles, so full-resolution detail is decoded only for the zoomed region
+            me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage(
+                model = req, contentDescription = f.name, modifier = Modifier.fillMaxSize(),
+                state = me.saket.telephoto.zoomable.rememberZoomableImageState(me.saket.telephoto.zoomable.rememberZoomableState(zoomSpec = me.saket.telephoto.zoomable.ZoomSpec(maxZoomFactor = 10f))),
+                contentScale = ContentScale.Fit,
+            )
         }
     }
 }

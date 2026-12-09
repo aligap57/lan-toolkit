@@ -47,7 +47,9 @@ enum class Conflict { OVERWRITE, SKIP, RENAME }
 enum class TState { QUEUED, RUNNING, DONE, FAILED, CANCELLED }
 
 data class TProgress(val state: TState = TState.QUEUED, val done: Long = 0, val total: Long = 0, val files: Int = 0, val totalFiles: Int = 0,
-                     val current: String = "", val speed: Double = 0.0, val error: String? = null) {
+                     val current: String = "", val speed: Double = 0.0, val error: String? = null,
+                     val curDone: Long = 0, val curTotal: Long = 0, val curDir: String = "", val paused: Boolean = false) {
+    val curFraction get() = if (curTotal > 0) (curDone.toFloat() / curTotal).coerceIn(0f, 1f) else 0f
     val fraction get() = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else if (state == TState.DONE) 1f else 0f
     val etaSec get() = if (speed > 1 && total > done) ((total - done) / speed).toLong() else null
 }
@@ -55,6 +57,7 @@ data class TProgress(val state: TState = TState.QUEUED, val done: Long = 0, val 
 class TransferJob(val id: Int, val move: Boolean, val src: ConnSpec, val items: List<RFile>, val dst: ConnSpec, val dstDir: String, val policy: Conflict) {
     val progress = MutableStateFlow(TProgress())
     @Volatile var cancelled = false
+    @Volatile var paused = false
     val title get() = (if (move) "Move " else "Copy ") + (if (items.size == 1) items[0].name else "${items.size} items") + "  →  " + dst.label
 }
 
@@ -72,29 +75,42 @@ object Transfers {
         runCatching { ContextCompat.startForegroundService(ctx, i) }.onFailure { TransferService.runInline(ctx.applicationContext) }
         return j
     }
-    fun cancel(j: TransferJob) { j.cancelled = true; if (j.progress.value.state == TState.QUEUED) j.progress.value = j.progress.value.copy(state = TState.CANCELLED) }
+    fun setPaused(j: TransferJob, p: Boolean) { j.paused = p; j.progress.value = j.progress.value.copy(paused = p, speed = if (p) 0.0 else j.progress.value.speed) }
+    fun cancel(j: TransferJob) { j.cancelled = true; j.paused = false; if (j.progress.value.state == TState.QUEUED) j.progress.value = j.progress.value.copy(state = TState.CANCELLED) }
     fun cancelAll() = _jobs.value.forEach { cancel(it) }
     fun clearFinished() { _jobs.value = _jobs.value.filter { it.progress.value.state == TState.QUEUED || it.progress.value.state == TState.RUNNING } }
     fun next(): TransferJob? = _jobs.value.firstOrNull { it.progress.value.state == TState.QUEUED && !it.cancelled }
     val active get() = _jobs.value.count { it.progress.value.state == TState.QUEUED || it.progress.value.state == TState.RUNNING }
 
-    private class Counting(ins: InputStream, val job: TransferJob, val counter: AtomicLong) : FilterInputStream(ins) {
-        override fun read(): Int { if (job.cancelled) throw IOException("Cancelled"); val r = super.read(); if (r >= 0) counter.incrementAndGet(); return r }
-        override fun read(b: ByteArray, off: Int, len: Int): Int { if (job.cancelled) throw IOException("Cancelled"); val n = super.read(b, off, len); if (n > 0) counter.addAndGet(n.toLong()); return n }
+    private class Counting(ins: InputStream, val job: TransferJob, val counter: AtomicLong, val fileCounter: AtomicLong) : FilterInputStream(ins) {
+        private fun gate() { while (job.paused && !job.cancelled) Thread.sleep(120); if (job.cancelled) throw IOException("Cancelled") }
+        override fun read(): Int { gate(); val r = super.read(); if (r >= 0) { counter.incrementAndGet(); fileCounter.incrementAndGet() }; return r }
+        override fun read(b: ByteArray, off: Int, len: Int): Int { gate(); val n = super.read(b, off, minOf(len, 64 * 1024)); if (n > 0) { counter.addAndGet(n.toLong()); fileCounter.addAndGet(n.toLong()) }; return n }
     }
 
     /** Runs one job with its own connections. */
     fun run(ctx: Context, job: TransferJob) = runWith(job) { it.connect(ctx) }
 
     internal fun runWith(job: TransferJob, connect: (ConnSpec) -> RemoteFs) {
-        val counter = AtomicLong(); val files = AtomicInteger()
+        val counter = AtomicLong(); val files = AtomicInteger(); val fileCounter = AtomicLong()
+        val curTotalA = AtomicLong(); val curDirA = java.util.concurrent.atomic.AtomicReference("")
         var srcFs: RemoteFs? = null; var dstFs: RemoteFs? = null
         val start = System.nanoTime()
         var current = ""
         var total = 0L; var totalFiles = 0
         val scope = CoroutineScope(Dispatchers.Default)
-        scope.launch { while (isActive) { val el = (System.nanoTime() - start) / 1e9
-            job.progress.value = job.progress.value.copy(done = counter.get(), files = files.get(), current = current, speed = if (el > 0.5) counter.get() / el else 0.0); delay(300) } }
+        // ~4 updates per second with an exponentially smoothed speed (EMA over the last couple of seconds)
+        scope.launch {
+            var lastBytes = 0L; var lastT = System.nanoTime(); var ema = -1.0
+            while (isActive) {
+                delay(250)
+                val now = System.nanoTime(); val b = counter.get(); val dt = (now - lastT) / 1e9
+                if (dt > 0) { val inst = (b - lastBytes) / dt; ema = if (job.paused) 0.0 else if (ema < 0) inst else ema * 0.75 + inst * 0.25 }
+                lastBytes = b; lastT = now
+                job.progress.value = job.progress.value.copy(done = b, files = files.get(), current = current, speed = ema.coerceAtLeast(0.0),
+                    curDone = fileCounter.get(), curTotal = curTotalA.get(), curDir = curDirA.get(), paused = job.paused)
+            }
+        }
         try {
             job.progress.value = TProgress(TState.RUNNING, current = "Connecting…")
             srcFs = connect(job.src)
@@ -121,8 +137,8 @@ object Transfers {
                         val nd = dstFs.child(dir, name, true)
                         for (c in srcFs.list(f.path)) copy(c, nd, c.name)
                     } else {
-                        current = f.name
-                        srcFs.open(f).use { ins -> dstFs.upload(dir, name, Counting(ins.buffered(256 * 1024), job, counter), f.size) }
+                        current = name; curDirA.set(dir); curTotalA.set(f.size); fileCounter.set(0)
+                        srcFs.open(f).use { ins -> dstFs.upload(dir, name, Counting(ins.buffered(256 * 1024), job, counter, fileCounter), f.size) }
                         files.incrementAndGet()
                     }
                 }

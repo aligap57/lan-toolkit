@@ -47,6 +47,8 @@ interface RemoteFs {
     val isLocal: Boolean get() = false
     fun list(path: String): List<RFile>
     fun open(file: RFile): InputStream
+    /** Opens [file] positioned at byte [offset] (used for HTTP Range when casting). */
+    fun openAt(file: RFile, offset: Long): InputStream = open(file).also { ins -> var left = offset; while (left > 0) { val n = ins.skip(left); if (n <= 0) { if (ins.read() < 0) break else left-- } else left -= n } }
     fun upload(dir: String, name: String, input: InputStream, size: Long)
     fun delete(file: RFile)
     fun mkdir(dir: String, name: String)
@@ -67,10 +69,22 @@ private fun sortFiles(l: List<RFile>) = l.sortedWith(compareBy<RFile>({ !it.dir 
 class LocalFs(override val root: String) : RemoteFs {
     override val title = "Phone"
     override val isLocal = true
-    override fun list(path: String) = sortFiles((File(path).listFiles() ?: error("Cannot read $path (permission?)")).map {
-        RFile(it.name, it.absolutePath, it.isDirectory, if (it.isDirectory) 0 else it.length(), it.lastModified(), (if (it.isDirectory) "d" else "-") + (if (it.canRead()) "r" else "-") + if (it.canWrite()) "w" else "-")
-    })
+    // One stat() per entry (readAttributes) instead of 5 separate syscalls; on the FUSE-backed /storage this is the main cost of opening big folders.
+    // Permissions are filled in lazily per visible row (see localPerms).
+    override fun list(path: String): List<RFile> {
+        val names = File(path).list() ?: error("Cannot read $path (permission?)")
+        val out = ArrayList<RFile>(names.size)
+        val base = if (path.endsWith("/")) path else "$path/"
+        for (n in names) {
+            val p = base + n
+            val a = runCatching { java.nio.file.Files.readAttributes(java.nio.file.Paths.get(p), java.nio.file.attribute.BasicFileAttributes::class.java) }.getOrNull()
+            if (a != null) out += RFile(n, p, a.isDirectory, if (a.isDirectory) 0 else a.size(), a.lastModifiedTime().toMillis())
+            else { val f = File(p); out += RFile(n, p, f.isDirectory, if (f.isDirectory) 0 else f.length(), f.lastModified()) }
+        }
+        return sortFiles(out)
+    }
     override fun open(file: RFile): InputStream = File(file.path).inputStream()
+    override fun openAt(file: RFile, offset: Long): InputStream = java.io.FileInputStream(file.path).also { it.channel.position(offset) }
     override fun upload(dir: String, name: String, input: InputStream, size: Long) { File(dir, name).outputStream().use { input.copyTo(it, 256 * 1024) } }
     override fun delete(file: RFile) { val f = File(file.path); if (!(if (f.isDirectory) f.deleteRecursively() else f.delete())) error("Cannot delete ${file.name}") }
     override fun mkdir(dir: String, name: String) { val f = File(dir, name); if (!f.exists() && !f.mkdirs()) error("Cannot create $name") }
@@ -98,6 +112,15 @@ class SmbFs(host: String, share: String, user: String, pass: String, domain: Str
         RFile(it.name.trimEnd('/'), it.url.toString(), dir, if (dir) 0 else runCatching { it.length() }.getOrDefault(0), runCatching { it.lastModified() }.getOrDefault(0), (if (dir) "d" else "-") + (if (runCatching { it.canRead() }.getOrDefault(true)) "r" else "-") + if (runCatching { it.canWrite() }.getOrDefault(true)) "w" else "-")
     })
     override fun open(file: RFile): InputStream = SmbFile(file.path, cifs).inputStream
+    override fun openAt(file: RFile, offset: Long): InputStream {
+        if (offset == 0L) return open(file)
+        val raf = jcifs.smb.SmbRandomAccessFile(SmbFile(file.path, cifs), "r"); raf.seek(offset)
+        return object : InputStream() {
+            override fun read(): Int = raf.read()
+            override fun read(b: ByteArray, off: Int, len: Int): Int = raf.read(b, off, len)
+            override fun close() = raf.close()
+        }
+    }
     override fun upload(dir: String, name: String, input: InputStream, size: Long) { SmbFile(child(dir, name, false), cifs).outputStream.use { input.copyTo(it, 256 * 1024) } }
     override fun delete(file: RFile) { SmbFile(if (file.dir) file.path.trimEnd('/') + "/" else file.path, cifs).delete() }
     override fun mkdir(dir: String, name: String) { val f = SmbFile(child(dir, name, true), cifs); if (!f.exists()) f.mkdir() }
@@ -125,6 +148,7 @@ class FtpFs(host: String, port: Int, user: String, pass: String, tls: Boolean) :
         val s = ftp.retrieveFileStream(file.path) ?: error("RETR failed: ${ftp.replyString}")
         return object : FilterInputStream(s) { override fun close() { super.close(); ftp.completePendingCommand() } }
     }
+    override fun openAt(file: RFile, offset: Long): InputStream { ftp.restartOffset = offset; return open(file) }
     override fun upload(dir: String, name: String, input: InputStream, size: Long) { if (!ftp.storeFile(child(dir, name, false), input)) error("STOR failed: ${ftp.replyString}") }
     override fun delete(file: RFile) { val ok = if (file.dir) ftp.removeDirectory(file.path) else ftp.deleteFile(file.path); if (!ok) error(ftp.replyString.trim()) }
     override fun mkdir(dir: String, name: String) { ftp.makeDirectory(child(dir, name, true)) }
@@ -146,6 +170,7 @@ class SftpFs(host: String, port: Int, user: String, pass: String, key: String?) 
         RFile(it.filename, child(path, it.filename, it.attrs.isDir), it.attrs.isDir, it.attrs.size, it.attrs.mTime * 1000L, runCatching { it.attrs.permissionsString }.getOrDefault("").take(4).replaceFirst(Regex("^."), if (it.attrs.isDir) "d" else "-"))
     })
     override fun open(file: RFile): InputStream = ch.get(file.path)
+    override fun openAt(file: RFile, offset: Long): InputStream = ch.get(file.path, null, offset)
     override fun upload(dir: String, name: String, input: InputStream, size: Long) = ch.put(input, child(dir, name, false))
     override fun delete(file: RFile) = if (file.dir) ch.rmdir(file.path) else ch.rm(file.path)
     override fun mkdir(dir: String, name: String) { runCatching { ch.mkdir(child(dir, name, true)) } }
@@ -192,6 +217,14 @@ class WebDavFs(baseUrl: String, private val user: String, private val pass: Stri
         val r = http.newCall(req(file.path).get().build()).execute()
         if (!r.isSuccessful) { r.close(); error("GET HTTP ${r.code}") }
         return r.body!!.byteStream()
+    }
+    override fun openAt(file: RFile, offset: Long): InputStream {
+        if (offset == 0L) return open(file)
+        val r = http.newCall(req(file.path).header("Range", "bytes=$offset-").get().build()).execute()
+        if (!r.isSuccessful) { r.close(); error("GET HTTP ${r.code}") }
+        val ins = r.body!!.byteStream()
+        if (r.code != 206) { var left = offset; while (left > 0) { val n = ins.skip(left); if (n <= 0) break; left -= n } }
+        return ins
     }
     override fun upload(dir: String, name: String, input: InputStream, size: Long) {
         val body = object : RequestBody() {

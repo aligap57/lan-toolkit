@@ -103,12 +103,13 @@ fun HomeScreen() {
             KeyValue(stringResource(R.string.home_public_ip), pub?.get("Public IP") ?: "…")
             pub?.get("ISP")?.let { KeyValue("ISP", it) }
         }
+        HomeDashboard(net, pub)
         SectionTitle(stringResource(R.string.home_quick))
         val quick = listOf(
             Triple(R.string.t_scan, Icons.Filled.Radar) { nav.top("devices") },
             Triple(R.string.t_wifi, Icons.Filled.WifiFind) { nav.tool("wifi") },
             Triple(R.string.t_netspeed, Icons.Filled.Speed) { nav.tool("netspeed") },
-            Triple(R.string.t_wol, Icons.Filled.PowerSettingsNew) { nav.tool("wol") },
+            Triple(R.string.t_latency, Icons.Filled.NetworkPing) { nav.tool("latency") },
             Triple(R.string.t_ports, Icons.Filled.Lan) { nav.tool("ports", net.gateway) },
             Triple(R.string.home_router, Icons.Filled.Router) { nav.tool("web", net.gateway?.let { "http://$it" }) },
         )

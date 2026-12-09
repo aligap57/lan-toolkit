@@ -23,6 +23,7 @@ class Tool(val id: String, val cat: Category, val title: Int, val desc: Int, val
 val TOOLS: List<Tool> = listOf(
     Tool("scan", Category.DISCOVERY, R.string.t_scan, R.string.d_scan, Icons.Filled.Radar, "arp ping sweep devices lan network scanner ip mac") { DevicesScreen(standalone = true) },
     Tool("ping", Category.DISCOVERY, R.string.t_ping, R.string.d_ping, Icons.Filled.NetworkPing, "icmp ping latency") { PingScreen(it) },
+    Tool("latency", Category.DISCOVERY, R.string.t_latency, R.string.d_latency, Icons.Filled.Speed, "latency ping https tcp monitor live refresh pingtools cloudflare google github") { LatencyScreen(it) },
     Tool("mdns", Category.DISCOVERY, R.string.t_mdns, R.string.d_mdns, Icons.Filled.Hub, "mdns bonjour zeroconf dns-sd nsd avahi") { MdnsScreen(it) },
     Tool("ssdp", Category.DISCOVERY, R.string.t_ssdp, R.string.d_ssdp, Icons.Filled.Cast, "ssdp upnp igd router tv") { SsdpScreen(it) },
     Tool("netbios", Category.DISCOVERY, R.string.t_netbios, R.string.d_netbios, Icons.Filled.Computer, "netbios llmnr windows names smb workgroup") { NetbiosScreen(it) },
@@ -31,6 +32,8 @@ val TOOLS: List<Tool> = listOf(
 
     Tool("ports", Category.SCAN, R.string.t_ports, R.string.d_ports, Icons.Filled.Lan, "port scan tcp udp banner service nmap") { PortScanScreen(it) },
     Tool("trace", Category.SCAN, R.string.t_trace, R.string.d_trace, Icons.AutoMirrored.Filled.CallSplit, "traceroute tracert hops route") { TracerouteScreen(it) },
+    Tool("geoping", Category.SCAN, R.string.t_geoping, R.string.d_geoping, Icons.Filled.Public, "geoping globalping world ping countries locations probes") { GeoPingScreen(it) },
+    Tool("ipcalc", Category.SCAN, R.string.t_ipcalc, R.string.d_ipcalc, Icons.Filled.Calculate, "ip calculator subnet cidr netmask broadcast wildcard ipv4 ipv6 binary") { IpCalcScreen(it) },
     Tool("dns", Category.SCAN, R.string.t_dns, R.string.d_dns, Icons.Filled.Dns, "dns lookup dig nslookup mx txt aaaa records") { DnsScreen(it) },
     Tool("whois", Category.SCAN, R.string.t_whois, R.string.d_whois, Icons.Filled.Public, "whois domain registrar ip owner") { WhoisScreen(it) },
     Tool("snmp", Category.SCAN, R.string.t_snmp, R.string.d_snmp, Icons.Filled.Router, "snmp get walk mib oid community") { SnmpScreen(it) },
@@ -54,6 +57,7 @@ val TOOLS: List<Tool> = listOf(
     Tool("sftp", Category.FILES, R.string.t_sftp, R.string.d_sftp, Icons.Filled.FolderZip, "sftp ssh file transfer") { FileManagerScreen(it, "SFTP") },
     Tool("webdav", Category.FILES, R.string.t_webdav, R.string.d_webdav, Icons.Filled.Cloud, "webdav nextcloud owncloud") { FileManagerScreen(it, "WebDAV") },
     Tool("dlna", Category.FILES, R.string.t_dlna, R.string.d_dlna, Icons.Filled.VideoLibrary, "dlna upnp media server renderer cast") { DlnaScreen(it) },
+    Tool("playon", Category.FILES, R.string.t_playon, R.string.d_playon, Icons.Filled.Cast, "cast play on device dlna upnp tv renderer smart view screen mirroring miracast") { PlayOnScreen(it) },
     Tool("p2p", Category.FILES, R.string.t_p2p, R.string.d_p2p, Icons.Filled.SendToMobile, "wifi direct p2p file transfer") { WifiDirectScreen(it) },
     Tool("share", Category.FILES, R.string.t_share, R.string.d_share, Icons.Filled.Share, "http ftp server share files from phone") { ShareServerScreen(it) },
 
@@ -66,4 +70,5 @@ val TOOLS: List<Tool> = listOf(
     Tool("audit", Category.SECURITY, R.string.t_audit, R.string.d_audit, Icons.Filled.GppMaybe, "risky open ports audit vulnerability") { AuditScreen(it) },
     Tool("arp", Category.SECURITY, R.string.t_arp, R.string.d_arp, Icons.Filled.Security, "arp spoofing mitm gateway duplicate mac") { ArpCheckScreen(it) },
     Tool("monitor", Category.SECURITY, R.string.t_monitor, R.string.d_monitor, Icons.Filled.NotificationsActive, "monitor new device alert inventory export") { SecurityScreen(standalone = true) },
+    Tool("watcher", Category.SECURITY, R.string.t_watcher, R.string.d_watcher, Icons.Filled.Visibility, "watcher uptime monitor down up host site notify alert") { WatcherScreen(it) },
 )

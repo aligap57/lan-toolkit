@@ -31,3 +31,7 @@
 -dontwarn com.sun.jna.**
 -dontwarn org.joou.**
 -keepattributes Signature,InnerClasses,*Annotation*
+
+-keep class org.jaudiotagger.** { *; }
+-dontwarn org.jaudiotagger.**
+-dontwarn me.saket.telephoto.**
