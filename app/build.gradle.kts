@@ -19,8 +19,8 @@ android {
         applicationId = "com.aligap.lantoolkit"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.3.2"
+        versionCode = 12
+        versionName = "1.4.0"
         vectorDrawables { useSupportLibrary = true }
     }
 

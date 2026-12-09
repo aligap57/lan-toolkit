@@ -234,7 +234,7 @@ fun ColumnScope.DevicesContent() {
         devices.filter { f.isEmpty() || listOfNotNull(it.ip, it.displayName, it.vendor, it.mac, it.hostname).any { s -> s.lowercase().contains(f) } }.forEach { d ->
             ListRow(d.displayName + if (d.isSelf) "  (" + stringResource(R.string.this_device) + ")" else if (d.isGateway) "  (" + stringResource(R.string.gateway) + ")" else "",
                 listOfNotNull(d.ip, d.mac, d.vendor, d.latencyMs?.let { "%.0f ms".format(it) }).joinToString("  ·  "),
-                leading = { IconBadge(kindIcon(d.kind), size = 38.dp) }, trailing = { Icon(Icons.Filled.ChevronRight, null, tint = Mtf.Highlight) }) { nav.device(d.ip) }
+                leading = { IconBadge(kindIcon(d.kind), size = 38.dp) }, trailing = { Row(verticalAlignment = Alignment.CenterVertically) { if (d.airplay) TagPill(stringResource(R.string.ap_badge)); Icon(Icons.Filled.ChevronRight, null, tint = Mtf.Highlight) } }) { nav.device(d.ip) }
         }
     } else {
         ButtonRow {
@@ -272,7 +272,7 @@ fun DeviceDetailScreen(ip: String) {
     ToolScaffold(d?.displayName ?: k?.name ?: ip, nav::back) {
         MetalCard(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) { IconBadge(kindIcon(d?.kind ?: k?.kind ?: "device"), size = 52.dp); Gap(12.dp)
-                Column { Text(d?.displayName ?: k?.name ?: ip, style = MaterialTheme.typography.titleLarge); Text(ip, color = Mtf.Accent) } }
+                Column { Text(d?.displayName ?: k?.name ?: ip, style = MaterialTheme.typography.titleLarge); Text(ip, color = Mtf.Accent); if (d?.airplay == true) TagPill(stringResource(R.string.ap_badge)) } }
             VGap()
             KeyValue("MAC", d?.mac ?: k?.mac ?: stringResource(R.string.mac_unavailable))
             KeyValue(stringResource(R.string.vendor), d?.vendor ?: k?.vendor)

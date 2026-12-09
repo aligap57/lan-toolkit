@@ -204,7 +204,7 @@ object Mdns {
         query(listOf("_services._dns-sd._udp.local" to Type.PTR), waitMs) { m, _ ->
             m.getSection(Section.ANSWER).filterIsInstance<PTRRecord>().forEach { types += it.target.toString().trimEnd('.') }
         }
-        types += listOf("_http._tcp.local", "_googlecast._tcp.local", "_airplay._tcp.local", "_ipp._tcp.local", "_printer._tcp.local", "_smb._tcp.local", "_workstation._tcp.local", "_ssh._tcp.local", "_spotify-connect._tcp.local")
+        types += listOf("_http._tcp.local", "_googlecast._tcp.local", "_airplay._tcp.local", "_raop._tcp.local", "_ipp._tcp.local", "_printer._tcp.local", "_smb._tcp.local", "_workstation._tcp.local", "_ssh._tcp.local", "_spotify-connect._tcp.local")
         val services = LinkedHashMap<String, Service>()
         val hostIps = HashMap<String, MutableSet<String>>()
         val names = types.map { it to Type.PTR }
@@ -218,6 +218,18 @@ object Mdns {
         if (missing.isNotEmpty()) missing.chunked(12).forEach { c -> query(c, 1500) { m, src -> absorb(m, src, services, hostIps) } }
         services.values.forEach { s -> s.host?.let { h -> hostIps[h]?.let { s.ips += it } } }
         services.values.toList().also(onUpdate)
+    }
+
+    /** Browses only the given service types (PTR -> SRV/TXT/A). */
+    fun browseTypes(ctx: Context, types: List<String>, waitMs: Int = 2500): List<Service> = withMulticast(ctx) {
+        val services = LinkedHashMap<String, Service>()
+        val hostIps = HashMap<String, MutableSet<String>>()
+        query(types.map { it to Type.PTR }, waitMs) { m, src -> absorb(m, src, services, hostIps) }
+        val missing = services.values.filter { it.host == null || it.txt.isEmpty() }.flatMap { listOf(it.instance to Type.SRV, it.instance to Type.TXT) } +
+            services.values.mapNotNull { it.host }.filter { hostIps[it].isNullOrEmpty() }.distinct().map { it to Type.A }
+        if (missing.isNotEmpty()) missing.chunked(12).forEach { c -> query(c, 1200) { m, src -> absorb(m, src, services, hostIps) } }
+        services.values.forEach { s -> s.host?.let { h -> hostIps[h]?.let { s.ips += it } } }
+        services.values.toList()
     }
 
     private fun absorb(m: Message, src: String, services: MutableMap<String, Service>, hostIps: MutableMap<String, MutableSet<String>>) {
@@ -488,6 +500,7 @@ data class Device(
     var isSelf: Boolean = false,
 ) {
     val displayName: String get() = upnpName ?: mdnsName?.removeSuffix(".local") ?: netbios ?: hostname ?: vendor ?: ip
+    val airplay: Boolean get() = services.any { it.contains("_airplay") || it.contains("_raop") }
     val kind: String get() = when {
         isGateway -> "router"; isSelf -> "phone"
         services.any { it.contains("_ipp") || it.contains("_printer") || it.contains("pdl") } -> "printer"

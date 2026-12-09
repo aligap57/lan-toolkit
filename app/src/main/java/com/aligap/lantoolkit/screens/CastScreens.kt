@@ -36,6 +36,7 @@ import com.aligap.lantoolkit.net.*
 import com.aligap.lantoolkit.ui.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
 /** Opens the system screen-mirroring UI: Samsung Smart View first, then Android cast / wireless-display settings. */
 fun openScreenMirroring(ctx: Context): Boolean {
@@ -63,19 +64,32 @@ fun CastPickerDialog(items: List<CastItem>, start: Int = 0, onDismiss: () -> Uni
     val nav = LocalNav.current
     val last = remember { CastDevice.last(ctx) }
     val found = remember { mutableStateListOf<CastDevice>() }
+    val airplay = remember { mutableStateListOf<AirPlayDevice>() }
     var searching by remember { mutableStateOf(true) }
     var round by remember { mutableIntStateOf(0) }
     LaunchedEffect(round) {
         searching = true
+        val ap = launch(Dispatchers.IO) {
+            val l = runCatching { AirPlayDiscovery.discover(ctx) }.getOrDefault(emptyList())
+            withContext(Dispatchers.Main) { l.forEach { d -> if (airplay.none { it.key == d.key }) airplay.add(d) } }
+        }
         withContext(Dispatchers.IO) {
             Renderers.discover(ctx) { d -> android.os.Handler(android.os.Looper.getMainLooper()).post { if (found.none { it.location == d.location || (it.ip == d.ip && it.name == d.name) }) found.add(d) } }
         }
+        ap.join()
         searching = false
     }
     val notifGate = com.aligap.lantoolkit.ui.rememberNotificationGate()
     fun pick(d: CastDevice) {
         if (NetInfo.snapshot(ctx).ip == null) { toast(ctx, ctx.getString(R.string.cast_need_wifi)); return }
         notifGate { CastService.start(ctx, d, items, start); onDismiss(); nav.tool("playon") }
+    }
+    fun pickAirPlay(d: AirPlayDevice) {
+        if (NetInfo.snapshot(ctx).ip == null) { toast(ctx, ctx.getString(R.string.cast_need_wifi)); return }
+        val item = items.getOrNull(start) ?: items.firstOrNull() ?: return
+        AirPlaySession.select(ctx, d)
+        Thread { AirPlaySession.castItem(ctx, item) }.start()
+        onDismiss(); nav.tool("airplay")
     }
     val list = buildList {
         val lastLive = last?.let { l -> found.firstOrNull { it.location == l.location || (it.ip == l.ip && it.name == l.name) } }
@@ -104,8 +118,19 @@ fun CastPickerDialog(items: List<CastItem>, start: Int = 0, onDismiss: () -> Uni
                     if (isLast) TagPill(stringResource(if (online || searching) R.string.cast_last_used else R.string.cast_offline))
                 }
             }
-            if (list.isEmpty() && !searching) Text(stringResource(R.string.cast_none), color = Color(0xFF8A8F98), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 10.dp))
-            if (list.isEmpty() && searching) Text(stringResource(R.string.cast_searching), color = Color(0xFF8A8F98), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 10.dp))
+            airplay.forEach { d ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).background(CardBrush).metallicBorder(RoundedCornerShape(14.dp), 1.dp)
+                    .clickable { pickAirPlay(d) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconBadge(Icons.Filled.Airplay, size = 40.dp); Gap(12.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(d.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(airPlayCaps(d) + " · ${d.ip}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF9AA0A8), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    TagPill(stringResource(R.string.ap_badge))
+                }
+            }
+            if (list.isEmpty() && airplay.isEmpty() && !searching) Text(stringResource(R.string.cast_none), color = Color(0xFF8A8F98), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 10.dp))
+            if (list.isEmpty() && airplay.isEmpty() && searching) Text(stringResource(R.string.cast_searching), color = Color(0xFF8A8F98), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 10.dp))
             VGap(10.dp)
             HorizontalDivider(color = Color(0xFF1C1E22))
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable {

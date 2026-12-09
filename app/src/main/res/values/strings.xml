@@ -597,4 +597,21 @@
     <string name="upd_notes_unavailable">Release notes unavailable (offline?)</string>
     <string name="upd_no_notes">No release notes</string>
     <string name="dlna_state">State: %1$s</string>
+    <string name="t_airplay">AirPlay</string>
+    <string name="d_airplay">Send videos, music and photos to AirPlay receivers</string>
+    <string name="ap_receivers">AirPlay receivers (%1$d)</string>
+    <string name="ap_none">No AirPlay receivers found. Make sure the receiver app is open and on the same Wi-Fi.</string>
+    <string name="ap_pin">PIN/password</string>
+    <string name="ap_media_url">Media URL (http…)</string>
+    <string name="ap_details">Details (request log)</string>
+    <string name="ap_note">Screen mirroring is not sent from this app. Video/audio is played by the receiver from a URL (phone files are served by the built-in media server). Photos need a receiver that supports /photo.</string>
+    <string name="ap_err_pairing">This receiver needs AirPlay 2 pairing, which this app does not support yet. Turn off the PIN/pairing requirement in the receiver settings.</string>
+    <string name="ap_err_password">This receiver is password protected. Enter its password.</string>
+    <string name="ap_err_unsupported">The receiver does not support this (only screen mirroring may be available).</string>
+    <string name="ap_err_failed">AirPlay error: %1$s</string>
+    <string name="ap_password_title">AirPlay password</string>
+    <string name="ap_password">Password</string>
+    <string name="ap_badge">AirPlay</string>
+    <string name="ap_err_no_response">The receiver did not answer the video request. In the receiver app (AirPlay Server / Mirror) turn on “Advertise AirPlay video support” and restart it.</string>
+    <string name="ap_err_no_photo">This receiver cannot show photos over AirPlay (video and audio only).</string>
 </resources>

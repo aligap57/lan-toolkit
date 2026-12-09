@@ -258,6 +258,20 @@ S = {
 "vp_resize": ("Fit / fill / zoom", "جا شدن / پر کردن / بزرگ‌نمایی"), "vp_rotate": ("Rotate", "چرخش"), "mp_next": ("Next", "بعدی"),
 "upd_whats_new": ("What's new in %1$s", "تازه‌های نسخه %1$s"), "upd_notes_unavailable": ("Release notes unavailable (offline?)", "توضیحات این نسخه در دسترس نیست (اینترنت؟)"), "upd_no_notes": ("No release notes", "توضیحاتی ثبت نشده"),
 "dlna_state": ("State: %1$s", "وضعیت: %1$s"),
+"t_airplay": ("AirPlay", "ایرپلی"), "d_airplay": ("Send videos, music and photos to AirPlay receivers", "ارسال ویدیو، موسیقی و عکس به گیرنده‌های AirPlay"),
+"ap_receivers": ("AirPlay receivers (%1$d)", "گیرنده‌های AirPlay (%1$d)"),
+"ap_none": ("No AirPlay receivers found. Make sure the receiver app is open and on the same Wi-Fi.", "گیرنده AirPlay پیدا نشد. مطمئن شوید برنامه گیرنده باز است و روی همین وای‌فای است."),
+"ap_pin": ("PIN/password", "پین/رمز"), "ap_media_url": ("Media URL (http…)", "آدرس رسانه (http…)"),
+"ap_details": ("Details (request log)", "جزئیات (لاگ درخواست‌ها)"),
+"ap_note": ("Screen mirroring is not sent from this app. Video/audio is played by the receiver from a URL (phone files are served by the built-in media server). Photos need a receiver that supports /photo.", "آینه‌کردن صفحه از این برنامه ارسال نمی‌شود. ویدیو/صدا را خود گیرنده از روی آدرس پخش می‌کند (فایل‌های گوشی با سرور رسانه داخلی ارائه می‌شوند). عکس فقط روی گیرنده‌ای که /photo را پشتیبانی کند نمایش داده می‌شود."),
+"ap_err_pairing": ("This receiver needs AirPlay 2 pairing, which this app does not support yet. Turn off the PIN/pairing requirement in the receiver settings.", "این گیرنده جفت‌سازی AirPlay 2 می‌خواهد که این برنامه هنوز پشتیبانی نمی‌کند. الزام پین/جفت‌سازی را در تنظیمات گیرنده خاموش کنید."),
+"ap_err_password": ("This receiver is password protected. Enter its password.", "این گیرنده رمز دارد. رمز آن را وارد کنید."),
+"ap_err_unsupported": ("The receiver does not support this (only screen mirroring may be available).", "گیرنده از این قابلیت پشتیبانی نمی‌کند (شاید فقط آینه‌کردن صفحه را داشته باشد)."),
+"ap_err_failed": ("AirPlay error: %1$s", "خطای AirPlay: %1$s"),
+"ap_password_title": ("AirPlay password", "رمز AirPlay"), "ap_password": ("Password", "رمز"),
+"ap_badge": ("AirPlay", "AirPlay"),
+"ap_err_no_response": ("The receiver did not answer the video request. In the receiver app (AirPlay Server / Mirror) turn on “Advertise AirPlay video support” and restart it.", "گیرنده به درخواست ویدیو جواب نداد. در برنامه گیرنده (AirPlay Server / Mirror) گزینه «Advertise AirPlay video support» را روشن کنید و برنامه را دوباره باز کنید."),
+"ap_err_no_photo": ("This receiver cannot show photos over AirPlay (video and audio only).", "این گیرنده نمی‌تواند عکس را از طریق AirPlay نمایش دهد (فقط ویدیو و صدا)."),
 }
 
 def esc(s):
