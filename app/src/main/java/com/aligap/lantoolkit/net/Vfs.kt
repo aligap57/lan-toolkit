@@ -35,7 +35,7 @@ import java.util.Locale
 import java.util.Properties
 import java.util.concurrent.TimeUnit
 
-data class RFile(val name: String, val path: String, val dir: Boolean, val size: Long, val modified: Long) {
+data class RFile(val name: String, val path: String, val dir: Boolean, val size: Long, val modified: Long, val perms: String = "") {
     val hidden get() = name.startsWith(".") || name.endsWith("$")
     val ext get() = if (dir) "" else name.substringAfterLast('.', "").lowercase()
 }
@@ -58,13 +58,17 @@ interface RemoteFs {
     fun close()
 }
 
+private fun ftpPerms(f: org.apache.commons.net.ftp.FTPFile, dir: Boolean) = (if (dir) "d" else "-") +
+    (if (f.hasPermission(org.apache.commons.net.ftp.FTPFile.USER_ACCESS, org.apache.commons.net.ftp.FTPFile.READ_PERMISSION)) "r" else "-") +
+    if (f.hasPermission(org.apache.commons.net.ftp.FTPFile.USER_ACCESS, org.apache.commons.net.ftp.FTPFile.WRITE_PERMISSION)) "w" else "-"
+
 private fun sortFiles(l: List<RFile>) = l.sortedWith(compareBy<RFile>({ !it.dir }, { it.name.lowercase() }))
 
 class LocalFs(override val root: String) : RemoteFs {
     override val title = "Phone"
     override val isLocal = true
     override fun list(path: String) = sortFiles((File(path).listFiles() ?: error("Cannot read $path (permission?)")).map {
-        RFile(it.name, it.absolutePath, it.isDirectory, if (it.isDirectory) 0 else it.length(), it.lastModified())
+        RFile(it.name, it.absolutePath, it.isDirectory, if (it.isDirectory) 0 else it.length(), it.lastModified(), (if (it.isDirectory) "d" else "-") + (if (it.canRead()) "r" else "-") + if (it.canWrite()) "w" else "-")
     })
     override fun open(file: RFile): InputStream = File(file.path).inputStream()
     override fun upload(dir: String, name: String, input: InputStream, size: Long) { File(dir, name).outputStream().use { input.copyTo(it, 256 * 1024) } }
@@ -91,7 +95,7 @@ class SmbFs(host: String, share: String, user: String, pass: String, domain: Str
     override val title = "SMB $host"
     override fun list(path: String) = sortFiles(SmbFile(path, cifs).listFiles().map {
         val dir = it.name.endsWith("/")
-        RFile(it.name.trimEnd('/'), it.url.toString(), dir, if (dir) 0 else runCatching { it.length() }.getOrDefault(0), runCatching { it.lastModified() }.getOrDefault(0))
+        RFile(it.name.trimEnd('/'), it.url.toString(), dir, if (dir) 0 else runCatching { it.length() }.getOrDefault(0), runCatching { it.lastModified() }.getOrDefault(0), (if (dir) "d" else "-") + (if (runCatching { it.canRead() }.getOrDefault(true)) "r" else "-") + if (runCatching { it.canWrite() }.getOrDefault(true)) "w" else "-")
     })
     override fun open(file: RFile): InputStream = SmbFile(file.path, cifs).inputStream
     override fun upload(dir: String, name: String, input: InputStream, size: Long) { SmbFile(child(dir, name, false), cifs).outputStream.use { input.copyTo(it, 256 * 1024) } }
@@ -115,7 +119,7 @@ class FtpFs(host: String, port: Int, user: String, pass: String, tls: Boolean) :
     override val title = "FTP $host"
     override fun child(dir: String, name: String, isDir: Boolean) = if (dir.endsWith("/")) dir + name else "$dir/$name"
     override fun list(path: String) = sortFiles(ftp.listFiles(path).filter { it.name != "." && it.name != ".." }.map {
-        RFile(it.name, child(path, it.name, it.isDirectory), it.isDirectory, it.size, it.timestamp?.timeInMillis ?: 0)
+        RFile(it.name, child(path, it.name, it.isDirectory), it.isDirectory, it.size, it.timestamp?.timeInMillis ?: 0, ftpPerms(it, it.isDirectory))
     })
     override fun open(file: RFile): InputStream {
         val s = ftp.retrieveFileStream(file.path) ?: error("RETR failed: ${ftp.replyString}")
@@ -139,7 +143,7 @@ class SftpFs(host: String, port: Int, user: String, pass: String, key: String?) 
     override val title = "SFTP $host"
     override fun child(dir: String, name: String, isDir: Boolean) = if (dir.endsWith("/")) dir + name else "$dir/$name"
     override fun list(path: String) = sortFiles(ch.ls(path).map { it as ChannelSftp.LsEntry }.filter { it.filename != "." && it.filename != ".." }.map {
-        RFile(it.filename, child(path, it.filename, it.attrs.isDir), it.attrs.isDir, it.attrs.size, it.attrs.mTime * 1000L)
+        RFile(it.filename, child(path, it.filename, it.attrs.isDir), it.attrs.isDir, it.attrs.size, it.attrs.mTime * 1000L, runCatching { it.attrs.permissionsString }.getOrDefault("").take(4).replaceFirst(Regex("^."), if (it.attrs.isDir) "d" else "-"))
     })
     override fun open(file: RFile): InputStream = ch.get(file.path)
     override fun upload(dir: String, name: String, input: InputStream, size: Long) = ch.put(input, child(dir, name, false))

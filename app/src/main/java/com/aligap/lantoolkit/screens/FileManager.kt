@@ -36,8 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -69,6 +69,10 @@ import java.util.Locale
 
 // ---------------------------------------------------------------- model
 
+enum class FmView(val icon: Boolean) { LARGE_ICON(true), MEDIUM_ICON(true), SMALL_ICON(true), LARGE_LIST(false), MEDIUM_LIST(false), SMALL_LIST(false), LARGE_DETAIL(false), MEDIUM_DETAIL(false), SMALL_DETAIL(false);
+    val detail get() = name.endsWith("DETAIL") }
+private fun parseView(s: String, d: FmView) = runCatching { FmView.valueOf(s) }.getOrDefault(d)
+
 enum class FmSort(val label: Int) { NAME(R.string.fm_sort_name), SIZE(R.string.fm_sort_size), DATE(R.string.fm_sort_date), TYPE(R.string.fm_sort_type) }
 
 data class Clip(val spec: ConnSpec, val items: List<RFile>, val move: Boolean, val from: String, val label: String)
@@ -91,9 +95,13 @@ class PaneState(private val ctx: Context, private val scope: CoroutineScope, val
     var error by mutableStateOf<String?>(null)
     var status by mutableStateOf<String?>(null)
     var selection by mutableStateOf<Set<String>>(emptySet())
-    var sort by mutableStateOf(runCatching { FmSort.valueOf(Prefs.get(ctx, "fm_sort", "NAME")) }.getOrDefault(FmSort.NAME))
-    var asc by mutableStateOf(Prefs.bool(ctx, "fm_asc", true))
-    var grid by mutableStateOf(Prefs.bool(ctx, "fm_grid", false))
+    var sort by mutableStateOf(runCatching { FmSort.valueOf(Prefs.get(ctx, (if (isLocal) "fm_local" else "fm_remote") + "_sort", Prefs.get(ctx, "fm_sort", "NAME"))) }.getOrDefault(FmSort.NAME))
+    var asc by mutableStateOf(Prefs.bool(ctx, (if (isLocal) "fm_local" else "fm_remote") + "_asc", Prefs.bool(ctx, "fm_asc", true)))
+    private val pp get() = if (isLocal) "fm_local" else "fm_remote"
+    var view by mutableStateOf(parseView(Prefs.get(ctx, (if (isLocal) "fm_local" else "fm_remote") + "_view", ""), if (Prefs.bool(ctx, "fm_grid", false)) FmView.MEDIUM_ICON else FmView.MEDIUM_LIST))
+    val grid get() = view.icon
+    private val folderViews = LinkedHashMap<String, String>()   // path -> view|sort|asc, when per-folder memory is on
+    private var folderPrefsLoaded = false
     var showHidden by mutableStateOf(Prefs.bool(ctx, "fm_hidden", false))
     var filter by mutableStateOf("")
     var filtering by mutableStateOf(false)
@@ -108,7 +116,44 @@ class PaneState(private val ctx: Context, private val scope: CoroutineScope, val
     val label: String get() = if (isLocal) ctx.getString(R.string.fm_phone) else spec?.label ?: ctx.getString(R.string.fm_remote)
     val selectedFiles: List<RFile> get() = (results ?: files).filter { it.path in selection }
 
-    fun savePrefs() { Prefs.put(ctx, "fm_sort", sort.name); Prefs.putBool(ctx, "fm_asc", asc); Prefs.putBool(ctx, "fm_grid", grid); Prefs.putBool(ctx, "fm_hidden", showHidden) }
+    var perFolder by mutableStateOf(Prefs.bool(ctx, "fm_per_folder", false))
+
+    fun savePrefs() {
+        Prefs.put(ctx, pp + "_sort", sort.name); Prefs.putBool(ctx, pp + "_asc", asc); Prefs.put(ctx, pp + "_view", view.name)
+        Prefs.putBool(ctx, "fm_hidden", showHidden); Prefs.putBool(ctx, "fm_per_folder", perFolder)
+        if (perFolder && path.isNotEmpty()) { folderViews[path] = "${view.name}|${sort.name}|${asc}"; saveFolderViews() }
+    }
+
+    private fun loadFolderViews() {
+        if (folderPrefsLoaded) return; folderPrefsLoaded = true
+        runCatching { org.json.JSONObject(Prefs.get(ctx, pp + "_folders", "{}")).let { o -> o.keys().forEach { k -> folderViews[k] = o.getString(k) } } }
+    }
+    private fun saveFolderViews() {
+        while (folderViews.size > 300) folderViews.remove(folderViews.keys.first())
+        Prefs.put(ctx, pp + "_folders", org.json.JSONObject().also { o -> folderViews.forEach { (k, v) -> o.put(k, v) } }.toString())
+    }
+
+    /** Applies the remembered layout of [path] or the pane default. */
+    fun applyFolderPrefs(path: String) {
+        loadFolderViews()
+        val v = if (perFolder) folderViews[path] else null
+        val parts = (v ?: "${Prefs.get(ctx, pp + "_view", view.name)}|${Prefs.get(ctx, pp + "_sort", sort.name)}|${Prefs.bool(ctx, pp + "_asc", asc)}").split("|")
+        view = parseView(parts.getOrElse(0) { "" }, view)
+        sort = runCatching { FmSort.valueOf(parts.getOrElse(1) { "" }) }.getOrDefault(sort)
+        asc = parts.getOrElse(2) { "true" } == "true"
+    }
+
+    // detail view: number of items inside folders, loaded lazily
+    val childCounts = mutableStateMapOf<String, Int>()
+    fun countChildren(f: RFile) {
+        val fs = fs ?: return
+        if (!f.dir || childCounts.containsKey(f.path)) return
+        childCounts[f.path] = -1
+        scope.launch {
+            val n = runCatching { mutex.withLock { withContext(Dispatchers.IO) { fs.list(f.path).size } } }.getOrDefault(-2)
+            childCounts[f.path] = n
+        }
+    }
 
     fun visible(): List<RFile> {
         var l = results ?: files
@@ -155,7 +200,7 @@ class PaneState(private val ctx: Context, private val scope: CoroutineScope, val
         }
     }
 
-    fun open(p: String) = io { f -> val l = f.list(p); withContext(Dispatchers.Main) { files = l; path = p; selection = emptySet(); results = null; filter = ""; filtering = false } }
+    fun open(p: String) = io { f -> val l = f.list(p); withContext(Dispatchers.Main) { files = l; path = p; applyFolderPrefs(p); selection = emptySet(); results = null; filter = ""; filtering = false } }
     fun refresh() { if (fs != null && results == null) io { f -> val l = f.list(path); withContext(Dispatchers.Main) { files = l; selection = selection.filter { s -> l.any { it.path == s } }.toSet() } } }
     fun up(): Boolean { val p = fs?.parent(path) ?: return false; open(p); return true }
     fun disconnect() { val old = fs; fs = null; spec = null; files = emptyList(); selection = emptySet(); results = null; if (old != null) Thread { runCatching { old.close() } }.start() }
@@ -365,16 +410,35 @@ fun FileManagerScreen(args: ToolArgs, proto: String? = null) {
                         .border(1.dp, if (activeWide == i) Mtf.Accent.copy(alpha = 0.7f) else Color(0xFF222428), RoundedCornerShape(16.dp))
                         .pointerTap { activeWide = i }.padding(6.dp)) { Pane(c, p) }
                 }
-            } else HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, pageSpacing = 8.dp) { page ->
-                Box(Modifier.fillMaxSize().graphicsLayer {
-                    // "fold" transition: each pane hinges on the edge it shares with the other one
+            } else HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
+                BoxWithConstraints(Modifier.fillMaxSize().zIndex(page.toFloat())) {
+                  val wPx = constraints.maxWidth.toFloat()
+                  val shape = RoundedCornerShape(22.dp)
+                  Box(Modifier.fillMaxSize().graphicsLayer {
+                    // card-deck transition. The pager itself moves pages by -o*width; the lower card (Phone) is pinned in place
+                    // (cancels that move), shrinks and dims while the upper card (Remote) slides over it from the right.
                     val o = ((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
-                    cameraDistance = 14f * density
-                    transformOrigin = TransformOrigin(if (o > 0) 1f else 0f, 0.5f)
-                    rotationY = -62f * o
-                    val k = 1f - 0.12f * kotlin.math.abs(o)
-                    scaleX = k; scaleY = k; alpha = 1f - 0.45f * kotlin.math.abs(o)
-                }) { Pane(c, if (page == 0) local else remote) }
+                    if (page == 0) {
+                        val back = o.coerceAtLeast(0f)
+                        translationX = o * wPx - back * 0.05f * wPx
+                        val k = 1f - 0.08f * back
+                        scaleX = k; scaleY = k
+                    } else {
+                        shadowElevation = 28.dp.toPx()
+                    }
+                    this.shape = shape
+                    clip = true
+                  }) {
+                    Box(Modifier.fillMaxSize().clip(shape).background(Color.Black)
+                        .border(1.dp, Brush.verticalGradient(listOf(Color(0xFF5E646C), Color(0xFF1C1E22))), shape).padding(6.dp)) {
+                        Pane(c, if (page == 0) local else remote)
+                    }
+                    if (page == 0) {
+                        val back = { ((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(0f, 1f) }
+                        Box(Modifier.fillMaxSize().clip(shape).graphicsLayer { alpha = 0.6f * back() }.background(Color.Black))
+                    }
+                  }
+                }
             }
         }
         ClipboardBar(c, active)
@@ -442,8 +506,16 @@ fun fmtDuration(s: Long) = if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60
 
 @Composable
 private fun Pane(c: FmController, p: PaneState) {
-    if (p.isLocal) StorageBanner(c, p)
-    if (p.fs == null) { if (p.isLocal) { if (p.loading) Progress(null); ErrorText(p.error) } else ConnectForm(c, p); return }
+    // Permission banner, toolbar, breadcrumb and list are stacked vertically, in that order.
+    Column(Modifier.fillMaxSize()) {
+        if (p.isLocal) StorageBanner(c, p)
+        if (p.fs == null) { if (p.isLocal) { if (p.loading) Progress(null); ErrorText(p.error) } else ConnectForm(c, p) }
+        else Box(Modifier.weight(1f).fillMaxWidth()) { PaneBody(c, p) }
+    }
+}
+
+@Composable
+private fun PaneBody(c: FmController, p: PaneState) {
     val visible by remember(p) { derivedStateOf { p.visible() } }
     val selMode = p.selection.isNotEmpty()
     Column(Modifier.fillMaxSize()) {
@@ -461,14 +533,17 @@ private fun Pane(c: FmController, p: PaneState) {
             }
             val click: (RFile) -> Unit = { f -> if (selMode) p.selection = p.selection.toggle(f.path) else c.openFile(p, f) }
             val long: (RFile) -> Unit = { f -> p.selection = p.selection.toggle(f.path) }
-            if (p.grid) LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(visible, key = { it.path }) { f -> GridCell(p, f, f.path in p.selection, { click(f) }, { long(f) }) }
+            if (p.grid) {
+                val (cell, icon) = when (p.view) { FmView.LARGE_ICON -> 150.dp to 104.dp; FmView.SMALL_ICON -> 76.dp to 40.dp; else -> 104.dp to 64.dp }
+                LazyVerticalGrid(GridCells.Adaptive(cell), Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(visible, key = { it.path }) { f -> GridCell(p, f, f.path in p.selection, { click(f) }, { long(f) }, icon, p.view == FmView.SMALL_ICON) }
+                }
             } else {
                 val ls = rememberLazyListState()
                 LaunchedEffect(p.path) { ls.scrollToItem(0) }
                 LazyColumn(Modifier.fillMaxSize(), state = ls, contentPadding = PaddingValues(vertical = 4.dp)) {
-                    items(visible, key = { it.path }) { f -> FileRow(p, f, selMode, f.path in p.selection, { click(f) }, { long(f) }, { c.sheet = p to f }) }
+                    items(visible, key = { it.path }) { f -> FileRow(p, f, selMode, f.path in p.selection, { click(f) }, { long(f) }, { c.sheet = p to f }, p.view) }
                 }
             }
         }
@@ -480,12 +555,20 @@ private fun Set<String>.toggle(s: String) = if (s in this) this - s else this + 
 @Composable
 private fun StorageBanner(c: FmController, p: PaneState) {
     val ctx = LocalContext.current
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var granted by remember { mutableStateOf(StorageAccess.granted(ctx)) }
     val legacy = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted = StorageAccess.granted(ctx) }
+    // Re-check when coming back from the system "All files access" screen.
+    DisposableEffect(owner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) granted = StorageAccess.granted(ctx) }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
     LaunchedEffect(granted) {
-        while (!granted) { delay(1000); granted = StorageAccess.granted(ctx) }
         val root = LocalFs.defaultRoot(ctx)
-        if (p.spec != null && p.spec?.host != root) p.connect(ConnSpec("LOCAL", root))
+        val spec = p.spec
+        if (granted) { if (spec == null) p.connect(ConnSpec("LOCAL", root)) else if (spec.host != root) p.connect(ConnSpec("LOCAL", root)) }
+        else if (spec == null) p.connect(ConnSpec("LOCAL", root))   // fallback: app's own folder
     }
     if (granted) return
     MetalCard(Modifier.fillMaxWidth().padding(bottom = 8.dp), padding = 12.dp) {
@@ -494,17 +577,18 @@ private fun StorageBanner(c: FmController, p: PaneState) {
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.fm_perm_title), style = MaterialTheme.typography.titleSmall)
                 Text(stringResource(R.string.fm_perm_text), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (Build.VERSION.SDK_INT >= 30) Text(stringResource(R.string.fm_perm_steps), style = MaterialTheme.typography.bodySmall, color = Mtf.Accent, modifier = Modifier.padding(top = 4.dp))
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.End) {
             MetalButton(stringResource(R.string.fm_allow), {
-                if (Build.VERSION.SDK_INT >= 30) runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + ctx.packageName))) }
-                    .onFailure { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } }
-                else legacy.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
+                if (Build.VERSION.SDK_INT >= 30) {
+                    runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.fromParts("package", ctx.packageName, null))) }
+                        .recoverCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }.onFailure { toast(ctx, it.message ?: "Settings unavailable") }
+                } else legacy.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
             }, icon = Icons.Filled.LockOpen)
         }
     }
-    @Suppress("UNUSED_VARIABLE") val u = c
 }
 
 @Composable
@@ -513,8 +597,7 @@ private fun PaneToolbar(c: FmController, p: PaneState) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         SmallIcon(Icons.Filled.ArrowUpward, stringResource(R.string.up), enabled = p.fs?.parent(p.path) != null) { p.up() }
         SmallIcon(Icons.Filled.Search, stringResource(R.string.fm_search)) { p.filtering = !p.filtering; if (!p.filtering) { p.filter = ""; p.stopSearch() } }
-        SmallIcon(Icons.AutoMirrored.Filled.Sort, stringResource(R.string.fm_sort)) { c.dialog = FmDialog.Sort(p) }
-        SmallIcon(if (p.grid) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView, stringResource(R.string.fm_view)) { p.grid = !p.grid; p.savePrefs() }
+        SmallIcon(Icons.Filled.GridView, stringResource(R.string.fm_view_sort)) { c.dialog = FmDialog.Sort(p) }
         SmallIcon(Icons.Filled.CreateNewFolder, stringResource(R.string.new_folder)) { c.dialog = FmDialog.NewFolder(p) }
         SmallIcon(Icons.Filled.Refresh, stringResource(R.string.fm_refresh)) { p.refresh() }
         Spacer(Modifier.weight(1f))
@@ -584,29 +667,64 @@ private fun Breadcrumbs(p: PaneState) {
     val crumbs = p.crumbs()
     val st = rememberLazyListState()
     LaunchedEffect(crumbs.size, p.path) { if (crumbs.isNotEmpty()) st.scrollToItem(crumbs.size - 1) }
-    LazyRow(Modifier.fillMaxWidth().padding(vertical = 4.dp), state = st, verticalAlignment = Alignment.CenterVertically) {
-        itemsIndexed(crumbs) { i, (name, path) ->
-            val last = i == crumbs.size - 1
-            Text(name, Modifier.clip(RoundedCornerShape(50)).background(if (last) Mtf.ChipFill else Color.Transparent).clickable { if (!last) p.open(path) }.padding(horizontal = 10.dp, vertical = 5.dp),
-                style = MaterialTheme.typography.labelLarge, color = if (last) Mtf.OnChip else Mtf.Highlight, maxLines = 1)
-            if (!last) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp), tint = Color(0xFF50555C))
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        LazyRow(Modifier.weight(1f), state = st, verticalAlignment = Alignment.CenterVertically) {
+            itemsIndexed(crumbs) { i, (name, path) ->
+                val last = i == crumbs.size - 1
+                Text(name, Modifier.clip(RoundedCornerShape(50)).background(if (last) Mtf.ChipFill else Color.Transparent).clickable { if (!last) p.open(path) }.padding(horizontal = 10.dp, vertical = 5.dp),
+                    style = MaterialTheme.typography.labelLarge, color = if (last) Mtf.OnChip else Mtf.Highlight, maxLines = 1)
+                if (!last) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp), tint = Color(0xFF50555C))
+            }
         }
+        if (p.isLocal) StorageChip()
+    }
+}
+
+@Composable
+private fun StorageChip() {
+    val fin by Transfers.finished.collectAsState()
+    var used by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(fin) { used = withContext(Dispatchers.IO) { runCatching {
+        val st = android.os.StatFs(android.os.Environment.getExternalStorageDirectory().path); (1.0 - st.availableBytes.toDouble() / st.totalBytes.coerceAtLeast(1)).toFloat().coerceIn(0f, 1f) }.getOrDefault(0f) } }
+    if (used <= 0f) return
+    val pct = (used * 100).toInt()
+    val col = if (pct >= 90) Mtf.Danger else if (pct >= 75) Mtf.Warn else Mtf.Accent
+    Row(Modifier.padding(start = 6.dp).clip(RoundedCornerShape(50)).background(Color(0xFF0E0F12)).border(1.dp, Brush.verticalGradient(listOf(Color(0xFF5E646C), Color(0xFF23262B))), RoundedCornerShape(50))
+        .padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Filled.Storage, null, Modifier.size(13.dp), tint = col); Gap(4.dp)
+        Text("$pct%", style = MaterialTheme.typography.labelMedium, color = col)
     }
 }
 
 private val dateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
 fun fileSub(f: RFile) = listOfNotNull(if (f.dir) null else fmtBytes(f.size), f.modified.takeIf { it > 0 }?.let { dateFmt.format(Date(it)) }).joinToString("  ·  ")
 
+private val fullDateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+
 @Composable
-private fun FileRow(p: PaneState, f: RFile, selMode: Boolean, selected: Boolean, onClick: () -> Unit, onLong: () -> Unit, onMore: () -> Unit) {
+private fun detailSub(p: PaneState, f: RFile): String {
+    val sizeOrCount = if (f.dir) {
+        p.countChildren(f)
+        val n = p.childCounts[f.path]
+        when { n == null || n == -1 -> "…"; n < 0 -> ""; else -> stringResource(R.string.fm_items, n) }
+    } else fmtBytes(f.size)
+    return listOfNotNull(sizeOrCount.takeIf { it.isNotEmpty() }, f.perms.takeIf { it.isNotEmpty() }, f.modified.takeIf { it > 0 }?.let { fullDateFmt.format(Date(it)) }).joinToString("  ·  ")
+}
+
+@Composable
+private fun FileRow(p: PaneState, f: RFile, selMode: Boolean, selected: Boolean, onClick: () -> Unit, onLong: () -> Unit, onMore: () -> Unit, view: FmView = FmView.MEDIUM_LIST) {
     val shape = RoundedCornerShape(14.dp)
+    val large = view == FmView.LARGE_LIST || view == FmView.LARGE_DETAIL
+    val small = view == FmView.SMALL_LIST || view == FmView.SMALL_DETAIL
+    val iconSize = if (large) 56.dp else if (small) 26.dp else 40.dp
+    val nameStyle = if (large) MaterialTheme.typography.titleMedium else if (small) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(shape).background(if (selected) Mtf.ChipFill.copy(alpha = 0.85f) else Color.Transparent)
-        .combinedClickable(onClick = onClick, onLongClick = onLong).padding(horizontal = 6.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box { FileThumb(f, p.isLocal, 40.dp); if (selected) Icon(Icons.Filled.CheckCircle, null, Modifier.size(18.dp).align(Alignment.BottomEnd), tint = Mtf.Accent) }
-        Gap(12.dp)
+        .combinedClickable(onClick = onClick, onLongClick = onLong).padding(horizontal = 6.dp, vertical = if (large) 9.dp else if (small) 2.dp else 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box { FileThumb(f, p.isLocal, iconSize); if (selected) Icon(Icons.Filled.CheckCircle, null, Modifier.size(18.dp).align(Alignment.BottomEnd), tint = Mtf.Accent) }
+        Gap(if (small) 10.dp else 12.dp)
         Column(Modifier.weight(1f)) {
-            Text(f.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, color = if (f.hidden) Mtf.Highlight else Color.White)
-            val sub = if (p.results != null) (p.fs?.parent(f.path) ?: "").let { java.net.URLDecoder.decode(it.replace("+", "%2B"), "UTF-8") } else fileSub(f)
+            Text(f.name, style = nameStyle, maxLines = if (large) 3 else 2, overflow = TextOverflow.Ellipsis, color = if (f.hidden) Mtf.Highlight else Color.White)
+            val sub = if (p.results != null) (p.fs?.parent(f.path) ?: "").let { java.net.URLDecoder.decode(it.replace("+", "%2B"), "UTF-8") } else if (view.detail) detailSub(p, f) else fileSub(f)
             if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (selMode) Icon(if (selected) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank, null, Modifier.padding(8.dp).size(20.dp), tint = if (selected) Mtf.Accent else Color(0xFF50555C))
@@ -615,12 +733,12 @@ private fun FileRow(p: PaneState, f: RFile, selMode: Boolean, selected: Boolean,
 }
 
 @Composable
-private fun GridCell(p: PaneState, f: RFile, selected: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
+private fun GridCell(p: PaneState, f: RFile, selected: Boolean, onClick: () -> Unit, onLong: () -> Unit, icon: androidx.compose.ui.unit.Dp = 72.dp, compact: Boolean = false) {
     val shape = RoundedCornerShape(14.dp)
     Column(Modifier.clip(shape).background(if (selected) Mtf.ChipFill else Color(0xFF0B0C0E)).border(1.dp, if (selected) Mtf.Accent else Color(0xFF1C1E22), shape)
         .combinedClickable(onClick = onClick, onLongClick = onLong).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        FileThumb(f, p.isLocal, 72.dp)
-        VGap(6.dp)
+        FileThumb(f, p.isLocal, icon)
+        VGap(if (compact) 3.dp else 6.dp)
         Text(f.name, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth())
         if (!f.dir) Text(fmtBytes(f.size), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -822,18 +940,7 @@ private fun FmDialogs(c: FmController, d: FmDialog) {
                 val n = Archive.extract(File(d.f.path), dest)
                 val l = fs.list(p.path); withContext(Dispatchers.Main) { p.files = l; toast(ctx, ctx.getString(R.string.fm_extracted, n, dest.name)) } }
         }) { Text(d.f.name, maxLines = 2, overflow = TextOverflow.Ellipsis); Note(stringResource(R.string.fm_extract_note)) }
-        is FmDialog.Sort -> AlertDialog(close, containerColor = Color(0xFF0E0F12), shape = RoundedCornerShape(22.dp), title = { Text(stringResource(R.string.fm_sort)) },
-            text = {
-                Column {
-                    FmSort.entries.forEach { s ->
-                        Row(Modifier.fillMaxWidth().clickable { d.p.sort = s; d.p.savePrefs() }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(d.p.sort == s, { d.p.sort = s; d.p.savePrefs() }); Text(stringResource(s.label))
-                        }
-                    }
-                    HorizontalDivider(color = Color(0xFF1C1E22))
-                    ButtonRow { Chip(stringResource(R.string.fm_asc), d.p.asc, { d.p.asc = true; d.p.savePrefs() }); Chip(stringResource(R.string.fm_desc), !d.p.asc, { d.p.asc = false; d.p.savePrefs() }) }
-                }
-            }, confirmButton = { TextButton(close) { Text(stringResource(R.string.close)) } })
+        is FmDialog.Sort -> ViewSortDialog(d.p, close)
         is FmDialog.Props -> PropertiesDialog(c, d.p, d.f, close)
         FmDialog.Storage -> StorageDialog(close)
         FmDialog.Recent -> RecentDialog(close) { file -> close(); c.local.open(file.parent ?: "/"); c.goto = 0
@@ -908,6 +1015,84 @@ private fun Hash(k: String, v: String) {
     Column(Modifier.fillMaxWidth().clickable { copy(ctx, v) }.padding(vertical = 4.dp)) {
         Text(k, style = MaterialTheme.typography.labelMedium, color = Mtf.Accent)
         Text(v, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+    }
+}
+
+// ---------------------------------------------------------------- ES-style View / Sort dialog
+
+@Composable
+private fun ViewSortDialog(p: PaneState, close: () -> Unit) {
+    AlertDialog(close, containerColor = Color(0xFF0A0B0D), shape = RoundedCornerShape(22.dp),
+        modifier = Modifier.border(1.dp, Brush.verticalGradient(listOf(Color(0xFF5E646C), Color(0xFF1C1E22))), RoundedCornerShape(22.dp)),
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                LabeledDivider(stringResource(R.string.fm_view), top = 0.dp)
+                val views = listOf(
+                    Triple(FmView.LARGE_ICON, R.string.fm_v_large_icon, 30.dp), Triple(FmView.MEDIUM_ICON, R.string.fm_v_medium_icon, 24.dp), Triple(FmView.SMALL_ICON, R.string.fm_v_small_icon, 18.dp),
+                    Triple(FmView.LARGE_LIST, R.string.fm_v_large_list, 30.dp), Triple(FmView.MEDIUM_LIST, R.string.fm_v_medium_list, 24.dp), Triple(FmView.SMALL_LIST, R.string.fm_v_small_list, 18.dp),
+                    Triple(FmView.LARGE_DETAIL, R.string.fm_v_large_detail, 30.dp), Triple(FmView.MEDIUM_DETAIL, R.string.fm_v_medium_detail, 24.dp), Triple(FmView.SMALL_DETAIL, R.string.fm_v_small_detail, 18.dp))
+                views.chunked(3).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { (v, label, sz) -> ViewTile(Modifier.weight(1f), v, stringResource(label), sz, p.view == v) { p.view = v; p.savePrefs() } }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                LabeledDivider(stringResource(R.string.fm_sort))
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(BlueGlossBrush).padding(vertical = 6.dp)) {
+                    listOf(FmSort.NAME to R.string.fm_sort_name, FmSort.TYPE to R.string.fm_sort_type, FmSort.SIZE to R.string.fm_sort_size, FmSort.DATE to R.string.fm_v_modified).forEach { (s, l) ->
+                        Text(stringResource(l), Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.labelLarge,
+                            color = if (p.sort == s) Mtf.Accent else Mtf.OnChip, maxLines = 1)
+                    }
+                }
+                listOf(true, false).forEach { ascending ->
+                    Row(Modifier.fillMaxWidth()) {
+                        listOf(FmSort.NAME, FmSort.TYPE, FmSort.SIZE, FmSort.DATE).forEach { s ->
+                            val sel = p.sort == s && p.asc == ascending
+                            Box(Modifier.weight(1f).padding(4.dp).height(40.dp).clip(RoundedCornerShape(10.dp))
+                                .background(if (sel) Mtf.ChipFill else Color.Transparent).border(if (sel) 1.5.dp else 1.dp, if (sel) Mtf.Accent else Color(0xFF2A2E35), RoundedCornerShape(10.dp))
+                                .clickable { p.sort = s; p.asc = ascending; p.savePrefs() }, contentAlignment = Alignment.Center) {
+                                Icon(if (ascending) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward, null, tint = if (sel) Color.White else Mtf.Highlight)
+                            }
+                        }
+                    }
+                }
+                SwitchRow(stringResource(R.string.fm_per_folder), p.perFolder, { p.perFolder = it; p.savePrefs() })
+            }
+        }, confirmButton = { TextButton(close) { Text(stringResource(R.string.close), color = Mtf.Accent) } })
+}
+
+@Composable
+private fun LabeledDivider(text: String, top: androidx.compose.ui.unit.Dp = 10.dp) {
+    Row(Modifier.fillMaxWidth().padding(top = top, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        HorizontalDivider(Modifier.weight(1f), color = Color(0xFF3A3D42))
+        Text(text, Modifier.padding(horizontal = 10.dp), color = Mtf.Accent, style = MaterialTheme.typography.labelLarge)
+        HorizontalDivider(Modifier.weight(1f), color = Color(0xFF3A3D42))
+    }
+}
+
+@Composable
+private fun ViewTile(modifier: Modifier, v: FmView, label: String, iconSize: androidx.compose.ui.unit.Dp, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(modifier.height(92.dp).clip(shape).background(if (selected) Brush.verticalGradient(listOf(Color(0xFF183150), Color(0xFF0B1524))) else Brush.verticalGradient(listOf(Color(0xFF15171B), Color(0xFF0B0C0E))))
+        .border(if (selected) 2.dp else 1.dp, if (selected) Mtf.Accent else Color(0xFF2A2E35), shape).clickable(onClick = onClick).padding(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        val tint = if (selected) Color.White else Color(0xFFC9CED4)
+        if (v.icon) Icon(Icons.Filled.Apps, null, Modifier.size(iconSize), tint = tint)
+        else Column(Modifier.size(iconSize + 6.dp), verticalArrangement = Arrangement.SpaceEvenly) {
+            repeat(if (v.name.startsWith("SMALL")) 3 else if (v.name.startsWith("MEDIUM")) 3 else 2) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(iconSize / 3.2f).clip(RoundedCornerShape(2.dp)).background(tint))
+                    Spacer(Modifier.width(3.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Box(Modifier.fillMaxWidth().height(2.dp).background(tint))
+                        if (v.detail) Box(Modifier.fillMaxWidth(0.6f).height(1.5.dp).background(tint.copy(alpha = 0.6f)))
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2, color = if (selected) Color.White else Mtf.Highlight)
     }
 }
 

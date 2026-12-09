@@ -341,7 +341,7 @@
     <string name="fm_allow">اجازه</string>
     <string name="fm_search">جستجو</string>
     <string name="fm_sort">مرتب‌سازی</string>
-    <string name="fm_view">لیست / شبکه‌ای</string>
+    <string name="fm_view">نما</string>
     <string name="fm_refresh">تازه‌سازی</string>
     <string name="fm_select_all">انتخاب همه</string>
     <string name="fm_select_pattern">انتخاب با الگو</string>
@@ -417,4 +417,17 @@
     <string name="fm_cat_docs">اسناد و برنامه‌ها</string>
     <string name="fm_free">آزاد</string>
     <string name="fm_cat_other">سایر / سیستم</string>
+    <string name="fm_perm_steps">روی اجازه بزن، «دسترسی به همه فایل‌ها» را روشن کن و برگرد.</string>
+    <string name="fm_view_sort">نما و مرتب‌سازی</string>
+    <string name="fm_v_large_icon">آیکون بزرگ</string>
+    <string name="fm_v_medium_icon">آیکون متوسط</string>
+    <string name="fm_v_small_icon">آیکون کوچک</string>
+    <string name="fm_v_large_list">لیست بزرگ</string>
+    <string name="fm_v_medium_list">لیست متوسط</string>
+    <string name="fm_v_small_list">لیست کوچک</string>
+    <string name="fm_v_large_detail">جزئیات بزرگ</string>
+    <string name="fm_v_medium_detail">جزئیات متوسط</string>
+    <string name="fm_v_small_detail">جزئیات کوچک</string>
+    <string name="fm_v_modified">تغییر</string>
+    <string name="fm_per_folder">حفظ چینش برای هر پوشه</string>
 </resources>

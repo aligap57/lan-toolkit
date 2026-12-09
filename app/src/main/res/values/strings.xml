@@ -341,7 +341,7 @@
     <string name="fm_allow">Allow</string>
     <string name="fm_search">Search</string>
     <string name="fm_sort">Sort</string>
-    <string name="fm_view">List / grid</string>
+    <string name="fm_view">View</string>
     <string name="fm_refresh">Refresh</string>
     <string name="fm_select_all">Select all</string>
     <string name="fm_select_pattern">Select by pattern</string>
@@ -417,4 +417,17 @@
     <string name="fm_cat_docs">Documents &amp; apps</string>
     <string name="fm_free">Free</string>
     <string name="fm_cat_other">Other / system</string>
+    <string name="fm_perm_steps">Tap Allow, switch on \"Allow access to all files\", then go back.</string>
+    <string name="fm_view_sort">View &amp; sort</string>
+    <string name="fm_v_large_icon">Large Icon</string>
+    <string name="fm_v_medium_icon">Medium Icon</string>
+    <string name="fm_v_small_icon">Small Icon</string>
+    <string name="fm_v_large_list">Large List</string>
+    <string name="fm_v_medium_list">Medium List</string>
+    <string name="fm_v_small_list">Small List</string>
+    <string name="fm_v_large_detail">Large Detail</string>
+    <string name="fm_v_medium_detail">Medium Detail</string>
+    <string name="fm_v_small_detail">Small Detail</string>
+    <string name="fm_v_modified">Modified</string>
+    <string name="fm_per_folder">Remember layout for each folder</string>
 </resources>

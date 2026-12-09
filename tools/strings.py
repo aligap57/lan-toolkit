@@ -175,6 +175,12 @@ S = {
 "fm_unsaved": ("Save changes?", "تغییرات ذخیره شود؟"), "fm_discard": ("Discard", "دور ریختن"),
 "fm_cat_images": ("Images", "تصاویر"), "fm_cat_video": ("Videos", "ویدیوها"), "fm_cat_audio": ("Audio", "صوت"), "fm_cat_docs": ("Documents & apps", "اسناد و برنامه‌ها"),
 "fm_free": ("Free", "آزاد"), "fm_cat_other": ("Other / system", "سایر / سیستم"),
+"fm_perm_steps": ("Tap Allow, switch on \"Allow access to all files\", then go back.", "روی اجازه بزن، «دسترسی به همه فایل‌ها» را روشن کن و برگرد."),
+"fm_view_sort": ("View & sort", "نما و مرتب‌سازی"), "fm_view": ("View", "نما"),
+"fm_v_large_icon": ("Large Icon", "آیکون بزرگ"), "fm_v_medium_icon": ("Medium Icon", "آیکون متوسط"), "fm_v_small_icon": ("Small Icon", "آیکون کوچک"),
+"fm_v_large_list": ("Large List", "لیست بزرگ"), "fm_v_medium_list": ("Medium List", "لیست متوسط"), "fm_v_small_list": ("Small List", "لیست کوچک"),
+"fm_v_large_detail": ("Large Detail", "جزئیات بزرگ"), "fm_v_medium_detail": ("Medium Detail", "جزئیات متوسط"), "fm_v_small_detail": ("Small Detail", "جزئیات کوچک"),
+"fm_v_modified": ("Modified", "تغییر"), "fm_per_folder": ("Remember layout for each folder", "حفظ چینش برای هر پوشه"),
 }
 
 def esc(s):
