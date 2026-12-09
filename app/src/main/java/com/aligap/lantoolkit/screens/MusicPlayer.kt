@@ -96,15 +96,8 @@ fun MusicPlayer(files: List<File>, start: Int, onClose: () -> Unit) {
     var seekDrag by remember { mutableStateOf<Float?>(null) }
 
     Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        // Compose dialogs do not always receive the window insets (Compose < 1.8), so also take them from the activity window
-        val view = androidx.compose.ui.platform.LocalView.current
-        val density = androidx.compose.ui.platform.LocalDensity.current
-        val activityInsets = remember(view) {
-            val act = generateSequence(view.context) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()
-            act?.window?.decorView?.let { androidx.core.view.ViewCompat.getRootWindowInsets(it) }
-        }
-        fun bottomInset(local: Int) = maxOf(local, activityInsets?.getInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars() or androidx.core.view.WindowInsetsCompat.Type.systemGestures())?.bottom ?: 0)
-        val navBottom = with(density) { bottomInset(WindowInsets.navigationBars.getBottom(this)).toDp() }
+        // Robust navigation-bar height (dialog window + activity window + fallback dimen); the dialog does not always get insets dispatched
+        val navBottom = com.aligap.lantoolkit.ui.rememberNavBarBottom().value
         Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
             MetalHeaderBox {
                 Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -137,7 +130,7 @@ fun MusicPlayer(files: List<File>, start: Int, onClose: () -> Unit) {
                 }
             }
             // transport
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = navBottom + 12.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = navBottom + 16.dp)) {
                 Slider(seekDrag ?: pos.toFloat().coerceIn(0f, dur.toFloat().coerceAtLeast(1f)), { seekDrag = it }, valueRange = 0f..dur.toFloat().coerceAtLeast(1f),
                     onValueChangeFinished = { seekDrag?.let { player.seekTo(it.toLong()) }; seekDrag = null },
                     colors = SliderDefaults.colors(thumbColor = Mtf.Accent, activeTrackColor = Mtf.Accent, inactiveTrackColor = Color(0xFF2A2E35)))
