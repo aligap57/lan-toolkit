@@ -1,0 +1,33 @@
+# Networking libraries use reflection / service loading; keep them whole.
+-keep class org.xbill.DNS.** { *; }
+-keep class com.jcraft.jsch.** { *; }
+-keep class jcifs.** { *; }
+-keep class org.apache.commons.net.** { *; }
+-keep class org.eclipse.paho.** { *; }
+-keep class fi.iki.elonen.** { *; }
+-keep class org.bouncycastle.** { *; }
+-keep class org.slf4j.** { *; }
+-keep class okhttp3.** { *; }
+-dontwarn org.xbill.DNS.**
+-dontwarn com.jcraft.jsch.**
+-dontwarn jcifs.**
+-dontwarn org.apache.commons.net.**
+-dontwarn org.eclipse.paho.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.slf4j.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.naming.**
+-dontwarn javax.annotation.**
+-dontwarn sun.**
+-dontwarn com.sun.**
+-dontwarn org.ietf.jgss.**
+-dontwarn org.newsclub.**
+-dontwarn org.apache.logging.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
+-dontwarn java.lang.invoke.**
+-dontwarn lombok.**
+-dontwarn com.sun.jna.**
+-dontwarn org.joou.**
+-keepattributes Signature,InnerClasses,*Annotation*
