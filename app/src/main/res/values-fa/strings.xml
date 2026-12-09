@@ -549,4 +549,9 @@
     <string name="mp_synced">متن هماهنگ · %1$s</string>
     <string name="mp_plain">متن آهنگ · %1$s</string>
     <string name="mp_no_lyrics">این فایل متن آهنگ ندارد (تگ LRC/USLT/SYLT یا فایل .lrc نیست)</string>
+    <string name="dev_saved">ذخیره‌شده</string>
+    <string name="dev_found">پیدا شده در شبکه</string>
+    <string name="dev_online">آنلاین</string>
+    <string name="dev_offline">آفلاین</string>
+    <string name="dev_checking">در حال بررسی…</string>
 </resources>

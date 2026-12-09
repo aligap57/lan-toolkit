@@ -549,4 +549,9 @@
     <string name="mp_synced">Synced lyrics · %1$s</string>
     <string name="mp_plain">Lyrics · %1$s</string>
     <string name="mp_no_lyrics">No lyrics in this file (no LRC/USLT/SYLT tag or .lrc file)</string>
+    <string name="dev_saved">Saved</string>
+    <string name="dev_found">Found on the network</string>
+    <string name="dev_online">Online</string>
+    <string name="dev_offline">Offline</string>
+    <string name="dev_checking">Checking…</string>
 </resources>

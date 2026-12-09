@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -66,8 +67,23 @@ fun MusicPlayer(files: List<File>, start: Int, onClose: () -> Unit) {
         val l = object : Player.Listener { override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { index = player.currentMediaItemIndex } }
         player.addListener(l); onDispose { player.removeListener(l); player.release() }
     }
-    var tags by remember(file.path) { mutableStateOf<TrackTags?>(null) }
-    LaunchedEffect(file.path) { tags = withContext(Dispatchers.IO) { runCatching { MusicTags.read(file) }.getOrNull() } }
+    // Tags/lyrics of the track that is *shown*. When the song changes, the previous track's layout stays until the new
+    // track's tags are loaded (or instantly from the cache), so the cover and the lyrics layouts never flash in between.
+    val tagCache = remember { HashMap<String, TrackTags>() }
+    var shown by remember { mutableStateOf<Pair<String, TrackTags?>?>(null) }
+    LaunchedEffect(file.path) {
+        if (!tagCache.containsKey(file.path)) {
+            val t = withContext(Dispatchers.IO) { runCatching { MusicTags.read(file) }.getOrNull() } ?: TrackTags(null, null, null, null, null)
+            tagCache[file.path] = t
+        }
+        shown = file.path to tagCache[file.path]
+        // prefetch the neighbouring tracks' lyrics/art
+        listOf(index + 1, index - 1, index + 2).mapNotNull { files.getOrNull(it) }.forEach { n ->
+            if (!tagCache.containsKey(n.path)) tagCache[n.path] = withContext(Dispatchers.IO) { runCatching { MusicTags.read(n) }.getOrNull() ?: TrackTags(null, null, null, null, null) }
+        }
+    }
+    val tags = shown?.second
+    val loaded = shown != null
     var pos by remember { mutableLongStateOf(0L) }
     var dur by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(true) }
@@ -76,21 +92,33 @@ fun MusicPlayer(files: List<File>, start: Int, onClose: () -> Unit) {
     var seekDrag by remember { mutableStateOf<Float?>(null) }
 
     Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
+        // Compose dialogs do not always receive the window insets (Compose < 1.8), so also take them from the activity window
+        val view = androidx.compose.ui.platform.LocalView.current
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val activityInsets = remember(view) {
+            val act = generateSequence(view.context) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()
+            act?.window?.decorView?.let { androidx.core.view.ViewCompat.getRootWindowInsets(it) }
+        }
+        fun bottomInset(local: Int) = maxOf(local, activityInsets?.getInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars() or androidx.core.view.WindowInsetsCompat.Type.systemGestures())?.bottom ?: 0)
+        val navBottom = with(density) { bottomInset(WindowInsets.navigationBars.getBottom(this)).toDp() }
+        Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
             MetalHeaderBox {
                 Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
                     Column(Modifier.weight(1f)) {
-                        Text(tags?.title ?: file.nameWithoutExtension, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content))
-                        Text(listOfNotNull(tags?.artist, tags?.album).joinToString(" · ").ifEmpty { file.name }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        val shownFile = files.firstOrNull { it.path == shown?.first } ?: file
+                        Text(tags?.title ?: shownFile.nameWithoutExtension, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content))
+                        Text(listOfNotNull(tags?.artist, tags?.album).joinToString(" · ").ifEmpty { shownFile.name }, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content), color = Mtf.Highlight)
                     }
                     if (tags?.lyrics != null) IconButton({ showLyrics = !showLyrics }) { Icon(if (showLyrics) Icons.Filled.Album else Icons.Filled.Lyrics, stringResource(R.string.mp_lyrics), tint = Mtf.Accent) }
                 }
             }
             val doc = tags?.lyrics
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (doc != null && showLyrics) {
+            Box(Modifier.weight(1f).fillMaxWidth().animateContentSize()) {
+                if (!loaded) {
+                    // first open: keep the area empty (black) instead of flashing the cover layout
+                } else if (doc != null && showLyrics) {
                     Column(Modifier.fillMaxSize()) {
                         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Cover(tags?.cover, 52.dp)
@@ -105,7 +133,7 @@ fun MusicPlayer(files: List<File>, start: Int, onClose: () -> Unit) {
                 }
             }
             // transport
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = navBottom + 12.dp)) {
                 Slider(seekDrag ?: pos.toFloat().coerceIn(0f, dur.toFloat().coerceAtLeast(1f)), { seekDrag = it }, valueRange = 0f..dur.toFloat().coerceAtLeast(1f),
                     onValueChangeFinished = { seekDrag?.let { player.seekTo(it.toLong()) }; seekDrag = null },
                     colors = SliderDefaults.colors(thumbColor = Mtf.Accent, activeTrackColor = Mtf.Accent, inactiveTrackColor = Color(0xFF2A2E35)))

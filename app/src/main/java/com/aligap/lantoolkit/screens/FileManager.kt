@@ -446,6 +446,11 @@ fun FileManagerScreen(args: ToolArgs, proto: String? = null) {
         local.connect(ConnSpec.local(ctx))
         if (proto != null) { remote.proto = proto }
         args.host?.takeIf { it.isNotBlank() }?.let { remote.host = it }
+        // opened from the Devices tab "Saved" section: connect straight to that saved server
+        args.extra?.takeIf { it.startsWith("saved:") }?.removePrefix("saved:")?.let { k ->
+            val saved = withContext(Dispatchers.IO) { runCatching { FmStore.servers(ctx) }.getOrDefault(emptyList()) }.firstOrNull { serverKeyOf(it) == k }
+            if (saved != null) { c.remote.connect(saved); c.goto = 1 }
+        }
     }
     DisposableEffect(Unit) { onDispose { local.close(); remote.close() } }
     val fin by Transfers.finished.collectAsState()

@@ -233,6 +233,8 @@ S = {
 "fm_open_transfers": ("Open Transfers", "باز کردن انتقال‌ها"),
 "mp_lyrics": ("Lyrics", "متن آهنگ"), "mp_synced": ("Synced lyrics · %1$s", "متن هماهنگ · %1$s"), "mp_plain": ("Lyrics · %1$s", "متن آهنگ · %1$s"),
 "mp_no_lyrics": ("No lyrics in this file (no LRC/USLT/SYLT tag or .lrc file)", "این فایل متن آهنگ ندارد (تگ LRC/USLT/SYLT یا فایل .lrc نیست)"),
+"dev_saved": ("Saved", "ذخیره‌شده"), "dev_found": ("Found on the network", "پیدا شده در شبکه"),
+"dev_online": ("Online", "آنلاین"), "dev_offline": ("Offline", "آفلاین"), "dev_checking": ("Checking…", "در حال بررسی…"),
 }
 
 def esc(s):

@@ -223,6 +223,7 @@ fun ColumnScope.DevicesContent() {
     }
     progress?.let { Progress(it) }
     ErrorText(err)
+    SavedServersSection()
     Field(filter, { filter = it }, stringResource(R.string.filter))
     val f = filter.lowercase()
     if (!showInv) {

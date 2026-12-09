@@ -105,7 +105,7 @@ fun SavedDevicesList(devices: List<ConnSpec>, onChanged: () -> Unit, onConnect: 
 }
 
 @Composable
-private fun EditDeviceDialog(d: ConnSpec, done: (ConnSpec?) -> Unit) {
+fun EditDeviceDialog(d: ConnSpec, done: (ConnSpec?) -> Unit) {
     var name by remember { mutableStateOf(d.name) }
     var host by remember { mutableStateOf(d.host) }
     var port by remember { mutableStateOf(if (d.port > 0) "${d.port}" else "") }
