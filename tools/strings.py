@@ -286,6 +286,13 @@ S = {
 "oss_intro": ("LAN Toolkit is GPL-3.0 software and uses these open-source libraries. Tap an item to open its website.", "LAN Toolkit نرم‌افزار GPL-3.0 است و از این کتابخانه‌های متن‌باز استفاده می‌کند. برای باز کردن سایت هر مورد روی آن بزنید."),
 "oss_license": ("License: %1$s", "لایسنس: %1$s"),
 "oss_lgpl_note": ("LGPL libraries are used unmodified as dependencies.", "کتابخانه‌های LGPL بدون تغییر به عنوان وابستگی استفاده شده‌اند."),
+"term_channel": ("Terminal sessions", "نشست‌های ترمینال"),
+"term_connected": ("Connected: %1$s", "متصل: %1$s"),
+"term_connected_n": ("%1$d terminal sessions connected", "%1$d نشست ترمینال متصل"),
+"term_tap": ("Tap to open the terminal", "برای باز کردن ترمینال بزنید"),
+"term_disconnect_x": ("Disconnect %1$s", "قطع %1$s"),
+"term_ended": ("Disconnected", "قطع شده"),
+"term_new": ("New connection", "اتصال جدید"),
 }
 
 def esc(s):

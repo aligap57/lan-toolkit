@@ -24,6 +24,7 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        intent.getStringExtra("route")?.takeIf { it != "home" }?.let { PendingRoute.route.value = it }
         if (intent.getBooleanExtra("open_player", false)) openPlayerFromIntent()
     }
 
@@ -32,3 +33,6 @@ class MainActivity : AppCompatActivity() {
         com.aligap.lantoolkit.data.Playback.connect { c -> if (c.mediaItemCount > 0) com.aligap.lantoolkit.data.Playback.showPlayer = true }
     }
 }
+
+/** A route requested by a notification tap while the activity is already running (handled by AppShell). */
+object PendingRoute { val route = kotlinx.coroutines.flow.MutableStateFlow<String?>(null) }

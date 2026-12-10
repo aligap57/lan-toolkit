@@ -92,6 +92,10 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
         <service
+            android:name=".data.TerminalService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
             android:name=".data.ShareService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />

@@ -630,4 +630,11 @@
     <string name="oss_intro">LAN Toolkit is GPL-3.0 software and uses these open-source libraries. Tap an item to open its website.</string>
     <string name="oss_license">License: %1$s</string>
     <string name="oss_lgpl_note">LGPL libraries are used unmodified as dependencies.</string>
+    <string name="term_channel">Terminal sessions</string>
+    <string name="term_connected">Connected: %1$s</string>
+    <string name="term_connected_n">%1$d terminal sessions connected</string>
+    <string name="term_tap">Tap to open the terminal</string>
+    <string name="term_disconnect_x">Disconnect %1$s</string>
+    <string name="term_ended">Disconnected</string>
+    <string name="term_new">New connection</string>
 </resources>

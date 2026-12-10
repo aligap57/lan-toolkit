@@ -630,4 +630,11 @@
     <string name="oss_intro">LAN Toolkit نرم‌افزار GPL-3.0 است و از این کتابخانه‌های متن‌باز استفاده می‌کند. برای باز کردن سایت هر مورد روی آن بزنید.</string>
     <string name="oss_license">لایسنس: %1$s</string>
     <string name="oss_lgpl_note">کتابخانه‌های LGPL بدون تغییر به عنوان وابستگی استفاده شده‌اند.</string>
+    <string name="term_channel">نشست‌های ترمینال</string>
+    <string name="term_connected">متصل: %1$s</string>
+    <string name="term_connected_n">%1$d نشست ترمینال متصل</string>
+    <string name="term_tap">برای باز کردن ترمینال بزنید</string>
+    <string name="term_disconnect_x">قطع %1$s</string>
+    <string name="term_ended">قطع شده</string>
+    <string name="term_new">اتصال جدید</string>
 </resources>

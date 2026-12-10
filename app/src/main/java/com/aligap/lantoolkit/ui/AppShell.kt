@@ -43,6 +43,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.*
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -95,6 +96,8 @@ fun AppShell(startRoute: String?) {
     val entry by controller.currentBackStackEntryAsState()
     val route = entry?.destination?.route ?: "home"
     LaunchedEffect(startRoute) { if (startRoute != null && startRoute != "home") nav.top(startRoute) }
+    val pendingRoute by com.aligap.lantoolkit.PendingRoute.route.collectAsState()
+    LaunchedEffect(pendingRoute) { pendingRoute?.let { nav.tool(it.removePrefix("tool/")); com.aligap.lantoolkit.PendingRoute.route.value = null } }
     FirstLaunchNotificationPrompt()
     UpdateHost()
 

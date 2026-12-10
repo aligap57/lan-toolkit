@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.aligap.lantoolkit.data.TerminalSessions
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -102,24 +103,28 @@ fun WolScreen(args: ToolArgs) {
 @Composable
 fun TerminalScreen(args: ToolArgs, initial: String) {
     val nav = LocalNav.current
+    val ctx = LocalContext.current
     val t = rememberTask()
+    val toolId = if (initial == "ssh") "ssh" else "telnet"
     var mode by remember { mutableStateOf(initial) }
     var host by remember { mutableStateOf(args.host ?: "") }
     var port by remember { mutableStateOf(args.extra ?: if (initial == "ssh") "22" else "23") }
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
     var key by remember { mutableStateOf("") }
-    var backend by remember { mutableStateOf<TerminalBackend?>(null) }
-    val buffer = remember { TermBuffer() }
-    var screen by remember { mutableStateOf("") }
+    val sessions by TerminalSessions.sessions.collectAsState()
+    val session = remember(sessions, toolId) { TerminalSessions.forTool(toolId) }
+    val connected = session?.connected?.collectAsState()?.value ?: false
+    val screen = session?.text?.collectAsState()?.value ?: ""
     var input by remember { mutableStateOf("") }
     val scroll = rememberScrollState()
-    DisposableEffect(Unit) { onDispose { backend?.close() } }
     LaunchedEffect(screen) { scroll.scrollTo(scroll.maxValue) }
-    fun send(bytes: ByteArray) { val b = backend ?: return; thread { runCatching { b.output.write(bytes); b.output.flush() } } }
+    fun send(bytes: ByteArray) { session?.send(bytes) }
     val title = when (mode) { "ssh" -> stringResource(R.string.t_ssh); "raw" -> "Raw TCP"; else -> stringResource(R.string.t_telnet) }
-    ToolScaffold(title, nav::back, scroll = backend == null, actions = { if (backend != null) IconButton({ backend?.close(); backend = null }) { Icon(Icons.Filled.LinkOff, stringResource(R.string.disconnect)) } }) {
-        if (backend == null) {
+    ToolScaffold(title, nav::back, scroll = session == null, actions = {
+        if (session != null && connected) IconButton({ session.close(ctx.applicationContext) }) { Icon(Icons.Filled.LinkOff, stringResource(R.string.disconnect)) }
+    }) {
+        if (session == null) {
             ButtonRow { Chip("SSH", mode == "ssh", { mode = "ssh"; port = "22" }); Chip("Telnet", mode == "telnet", { mode = "telnet"; port = "23" }); Chip("Raw TCP", mode == "raw", { mode = "raw" }) }
             Row { Field(host, { host = it }, stringResource(R.string.host), Modifier.weight(1f)); Gap(); Field(port, { port = it }, stringResource(R.string.port), Modifier.weight(0.4f), number = true) }
             if (mode == "ssh") {
@@ -128,18 +133,14 @@ fun TerminalScreen(args: ToolArgs, initial: String) {
             }
             ButtonRow {
                 MetalButton(stringResource(R.string.connect), {
+                    val m = mode; val h = host.trim()
                     t.run {
-                        val b = when (mode) {
-                            "ssh" -> SshBackend(host.trim(), port.toIntOrNull() ?: 22, user, pass, key.ifBlank { null }, if (key.isNotBlank()) pass else null)
-                            "raw" -> RawTcpBackend(host.trim(), port.toIntOrNull() ?: 80)
-                            else -> TelnetBackend(host.trim(), port.toIntOrNull() ?: 23)
+                        val b: TerminalBackend = when (m) {
+                            "ssh" -> SshBackend(h, port.toIntOrNull() ?: 22, user, pass, key.ifBlank { null }, if (key.isNotBlank()) pass else null)
+                            "raw" -> RawTcpBackend(h, port.toIntOrNull() ?: 80)
+                            else -> TelnetBackend(h, port.toIntOrNull() ?: 23)
                         }
-                        buffer.feed(b.info + "\n\n"); screen = buffer.text(); backend = b
-                        thread(isDaemon = true) {
-                            val buf = ByteArray(8192)
-                            try { while (true) { val n = b.input.read(buf); if (n < 0) break; buffer.feed(String(buf, 0, n, Charsets.UTF_8)); screen = buffer.text() } } catch (_: Exception) {}
-                            buffer.feed("\n[connection closed]\n"); screen = buffer.text()
-                        }
+                        TerminalSessions.open(ctx.applicationContext, m, h, port.toIntOrNull() ?: (if (m == "ssh") 22 else if (m == "raw") 80 else 23), b)
                     }
                 }, icon = Icons.Filled.Link, enabled = !t.running && host.isNotBlank())
             }
@@ -147,21 +148,27 @@ fun TerminalScreen(args: ToolArgs, initial: String) {
             ErrorText(t.error)
             if (mode == "telnet") Note(stringResource(R.string.telnet_note))
         } else {
+            val sm = session.mode
+            Text(session.label + if (connected) "" else "  ·  " + stringResource(R.string.term_ended), style = MaterialTheme.typography.bodySmall, color = if (connected) Mtf.Ok else Mtf.Warn)
             Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF020203)).metallicBorder(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).padding(8.dp)) {
                 SelectionContainer {
                     Text(screen, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 15.sp, color = Color(0xFFD8F5DC),
                         modifier = Modifier.fillMaxSize().verticalScroll(scroll).horizontalScroll(rememberScrollState()))
                 }
             }
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("Tab" to byteArrayOf(9), "Esc" to byteArrayOf(27), "^C" to byteArrayOf(3), "^D" to byteArrayOf(4), "^Z" to byteArrayOf(26), "^L" to byteArrayOf(12),
-                    "↑" to "\u001b[A".toByteArray(), "↓" to "\u001b[B".toByteArray(), "←" to "\u001b[D".toByteArray(), "→" to "\u001b[C".toByteArray(), "⏎" to byteArrayOf(13)).forEach { (l, b) ->
-                    Chip(l, false, { send(b) })
+            if (connected) {
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Tab" to byteArrayOf(9), "Esc" to byteArrayOf(27), "^C" to byteArrayOf(3), "^D" to byteArrayOf(4), "^Z" to byteArrayOf(26), "^L" to byteArrayOf(12),
+                        "↑" to "\u001b[A".toByteArray(), "↓" to "\u001b[B".toByteArray(), "←" to "\u001b[D".toByteArray(), "→" to "\u001b[C".toByteArray(), "⏎" to byteArrayOf(13)).forEach { (l, b) ->
+                        Chip(l, false, { send(b) })
+                    }
                 }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Field(input, { input = it }, stringResource(R.string.command), Modifier.weight(1f))
-                IconButton({ send((input + if (mode == "raw") "\r\n" else "\r").toByteArray()); input = "" }) { Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.send), tint = Mtf.Accent) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Field(input, { input = it }, stringResource(R.string.command), Modifier.weight(1f))
+                    IconButton({ send((input + if (sm == "raw") "\r\n" else "\r").toByteArray()); input = "" }) { Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.send), tint = Mtf.Accent) }
+                }
+            } else {
+                ButtonRow { MetalButton(stringResource(R.string.term_new), { TerminalSessions.forget(session) }, icon = Icons.Filled.Link) }
             }
         }
     }
