@@ -153,7 +153,7 @@ class MirrorService : Service() {
         try {
             c.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         } catch (e: Exception) { // some encoders reject the baseline/level/low-latency hints
-            f.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh); f.removeKey(MediaFormat.KEY_LEVEL)
+            f.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh); if (Build.VERSION.SDK_INT >= 29) f.removeKey(MediaFormat.KEY_LEVEL)
             if (Build.VERSION.SDK_INT >= 30) f.removeKey(MediaFormat.KEY_LOW_LATENCY)
             c.reset(); c.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         }

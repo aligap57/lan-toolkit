@@ -621,4 +621,13 @@
     <string name="ap_mirror_channel">AirPlay mirroring</string>
     <string name="ap_mirror_failed">Screen mirroring failed: %1$s</string>
     <string name="ap_mirror_note">Mirrors the phone screen (picture only, no sound) to receivers based on UxPlay, such as AirPlay Server / Mirror.</string>
+    <string name="about_credits">About &amp; credits</string>
+    <string name="about_license">License</string>
+    <string name="about_repo">Source code on GitHub</string>
+    <string name="credits_thanks">Thanks &amp; credits</string>
+    <string name="credits_intro">The AirPlay features were built by studying these projects as protocol references. No code from them is included in this app.</string>
+    <string name="oss_title">Open source licenses</string>
+    <string name="oss_intro">LAN Toolkit is GPL-3.0 software and uses these open-source libraries. Tap an item to open its website.</string>
+    <string name="oss_license">License: %1$s</string>
+    <string name="oss_lgpl_note">LGPL libraries are used unmodified as dependencies.</string>
 </resources>

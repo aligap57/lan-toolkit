@@ -3,6 +3,7 @@ package com.aligap.lantoolkit.ui
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.automirrored.filled.CallSplit
+
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.aligap.lantoolkit.R
@@ -58,6 +59,7 @@ val TOOLS: List<Tool> = listOf(
     Tool("webdav", Category.FILES, R.string.t_webdav, R.string.d_webdav, Icons.Filled.Cloud, "webdav nextcloud owncloud") { FileManagerScreen(it, "WebDAV") },
     Tool("dlna", Category.FILES, R.string.t_dlna, R.string.d_dlna, Icons.Filled.VideoLibrary, "dlna upnp media server renderer cast") { DlnaScreen(it) },
     Tool("airplay", Category.FILES, R.string.t_airplay, R.string.d_airplay, Icons.Filled.Airplay, "airplay apple tv cast mirror uxplay raop") { AirPlayScreen(it) },
+    Tool("licenses", Category.FILES, R.string.oss_title, R.string.oss_title, Icons.Filled.Info, "") { LicensesScreen(it) },
     Tool("playon", Category.FILES, R.string.t_playon, R.string.d_playon, Icons.Filled.Cast, "cast play on device dlna upnp tv renderer smart view screen mirroring miracast") { PlayOnScreen(it) },
     Tool("p2p", Category.FILES, R.string.t_p2p, R.string.d_p2p, Icons.Filled.SendToMobile, "wifi direct p2p file transfer") { WifiDirectScreen(it) },
     Tool("share", Category.FILES, R.string.t_share, R.string.d_share, Icons.Filled.Share, "http ftp server share files from phone") { ShareServerScreen(it) },

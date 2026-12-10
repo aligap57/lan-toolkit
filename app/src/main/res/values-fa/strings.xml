@@ -621,4 +621,13 @@
     <string name="ap_mirror_channel">آینه کردن AirPlay</string>
     <string name="ap_mirror_failed">آینه کردن صفحه ناموفق بود: %1$s</string>
     <string name="ap_mirror_note">صفحه گوشی را (فقط تصویر، بدون صدا) روی گیرنده‌های مبتنی بر UxPlay مثل AirPlay Server / Mirror نمایش می‌دهد.</string>
+    <string name="about_credits">درباره و تشکر</string>
+    <string name="about_license">لایسنس</string>
+    <string name="about_repo">سورس کد در GitHub</string>
+    <string name="credits_thanks">تشکر و قدردانی</string>
+    <string name="credits_intro">امکانات AirPlay با مطالعه این پروژه‌ها به عنوان مرجع پروتکل ساخته شد. هیچ کدی از آن‌ها در این برنامه قرار نگرفته است.</string>
+    <string name="oss_title">لایسنس‌های متن‌باز</string>
+    <string name="oss_intro">LAN Toolkit نرم‌افزار GPL-3.0 است و از این کتابخانه‌های متن‌باز استفاده می‌کند. برای باز کردن سایت هر مورد روی آن بزنید.</string>
+    <string name="oss_license">لایسنس: %1$s</string>
+    <string name="oss_lgpl_note">کتابخانه‌های LGPL بدون تغییر به عنوان وابستگی استفاده شده‌اند.</string>
 </resources>

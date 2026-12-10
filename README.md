@@ -22,6 +22,14 @@ English by default, Persian (فارسی, RTL) selectable in Settings.
 The release signing key is read from `../lan-toolkit-keys/keystore.properties` (outside the repo, never committed);
 without it the release build is signed with the debug key.
 
+## Credits
+Thanks to the projects whose sources document the AirPlay protocols used by LAN Toolkit. They were studied as protocol references; no code from them is included:
+- [UxPlay](https://github.com/FDH2/UxPlay)
+- [android-airplay-server / Mirror](https://github.com/jqssun/android-airplay-server) and [android-display-mirror](https://github.com/jqssun/android-display-mirror) by jqssun
+- [doubletake](https://github.com/omarroth/doubletake) by omarroth
+
+Bundled open-source libraries are listed in the app under **Settings › About & credits › Open source licenses**.
+
 ## License
 GPL-3.0 — see [LICENSE](LICENSE).
 
@@ -51,6 +59,14 @@ GPL-3.0 — see [LICENSE](LICENSE).
 - بررسی امنیتی و هشدار دستگاه جدید
 - موزیک پلیر با متن همگام آهنگ، نمایشگر عکس
 - تم مشکی AMOLED و آبی فلزی، انگلیسی / فارسی
+
+## تشکر و قدردانی
+با تشکر از پروژه‌هایی که سورس آن‌ها پروتکل‌های AirPlay مورد استفاده در LAN Toolkit را مستند می‌کند. این پروژه‌ها به عنوان مرجع پروتکل مطالعه شدند و هیچ کدی از آن‌ها در برنامه قرار نگرفته است:
+- [UxPlay](https://github.com/FDH2/UxPlay)
+- [android-airplay-server / Mirror](https://github.com/jqssun/android-airplay-server) و [android-display-mirror](https://github.com/jqssun/android-display-mirror) از jqssun
+- [doubletake](https://github.com/omarroth/doubletake) از omarroth
+
+فهرست کتابخانه‌های متن‌باز برنامه در **تنظیمات › درباره و تشکر › لایسنس‌های متن‌باز** آمده است.
 
 ## لایسنس
 GPL-3.0 — فایل [LICENSE](LICENSE) را ببینید.

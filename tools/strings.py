@@ -277,6 +277,15 @@ S = {
 "ap_mirror_channel": ("AirPlay mirroring", "آینه کردن AirPlay"),
 "ap_mirror_failed": ("Screen mirroring failed: %1$s", "آینه کردن صفحه ناموفق بود: %1$s"),
 "ap_mirror_note": ("Mirrors the phone screen (picture only, no sound) to receivers based on UxPlay, such as AirPlay Server / Mirror.", "صفحه گوشی را (فقط تصویر، بدون صدا) روی گیرنده‌های مبتنی بر UxPlay مثل AirPlay Server / Mirror نمایش می‌دهد."),
+"about_credits": ("About & credits", "درباره و تشکر"),
+"about_license": ("License", "لایسنس"),
+"about_repo": ("Source code on GitHub", "سورس کد در GitHub"),
+"credits_thanks": ("Thanks & credits", "تشکر و قدردانی"),
+"credits_intro": ("The AirPlay features were built by studying these projects as protocol references. No code from them is included in this app.", "امکانات AirPlay با مطالعه این پروژه‌ها به عنوان مرجع پروتکل ساخته شد. هیچ کدی از آن‌ها در این برنامه قرار نگرفته است."),
+"oss_title": ("Open source licenses", "لایسنس‌های متن‌باز"),
+"oss_intro": ("LAN Toolkit is GPL-3.0 software and uses these open-source libraries. Tap an item to open its website.", "LAN Toolkit نرم‌افزار GPL-3.0 است و از این کتابخانه‌های متن‌باز استفاده می‌کند. برای باز کردن سایت هر مورد روی آن بزنید."),
+"oss_license": ("License: %1$s", "لایسنس: %1$s"),
+"oss_lgpl_note": ("LGPL libraries are used unmodified as dependencies.", "کتابخانه‌های LGPL بدون تغییر به عنوان وابستگی استفاده شده‌اند."),
 }
 
 def esc(s):

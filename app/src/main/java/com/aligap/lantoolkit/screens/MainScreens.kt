@@ -134,7 +134,7 @@ fun HomeScreen() {
         }
         SectionTitle(stringResource(R.string.home_categories))
         Category.entries.forEach { c ->
-            ListRow(stringResource(c.title), TOOLS.filter { it.cat == c }.joinToString(" · ") { ctx.getString(it.title) }, leading = { IconBadge(c.icon, size = 38.dp) }) {
+            ListRow(stringResource(c.title), TOOLS.filter { it.cat == c && it.id != "licenses" }.joinToString(" · ") { ctx.getString(it.title) }, leading = { IconBadge(c.icon, size = 38.dp) }) {
                 ToolsFilter.category.value = c; nav.top("tools")
             }
         }
@@ -179,7 +179,7 @@ fun ToolsScreen() {
             Category.entries.forEach { c -> Chip(stringResource(c.title), cat == c, { ToolsFilter.category.value = if (cat == c) null else c }) }
         }
         val terms = q.trim().lowercase().split(" ").filter { it.isNotEmpty() }
-        val list = TOOLS.filter { t -> (cat == null || t.cat == cat) && terms.all { term -> (ctx.getString(t.title) + " " + ctx.getString(t.desc) + " " + t.keywords).lowercase().contains(term) } }
+        val list = TOOLS.filter { t -> t.id != "licenses" && (cat == null || t.cat == cat) && terms.all { term -> (ctx.getString(t.title) + " " + ctx.getString(t.desc) + " " + t.keywords).lowercase().contains(term) } }
         if (list.isEmpty()) Note(stringResource(R.string.no_results))
         Category.entries.forEach { c ->
             val items = list.filter { it.cat == c }
@@ -458,8 +458,8 @@ fun SettingsScreen() {
             KeyValue("Android", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
             KeyValue(stringResource(R.string.device), "${Build.MANUFACTURER} ${Build.MODEL}")
             VGap(); Note(stringResource(R.string.set_limits))
-            Note("Open source libraries: dnsjava, JSch (mwiede), Apache Commons Net, jcifs-ng, Eclipse Paho MQTT, NanoHTTPD, OkHttp, AndroidX Media3, Vazirmatn font (OFL), IEEE OUI database.")
         }
+        AboutCreditsSettings()
     }
 }
 

@@ -115,7 +115,7 @@ fun AppShell(startRoute: String?) {
                 }
                 Category.entries.forEach { cat ->
                     item { SectionTitle(stringResource(cat.title), Modifier.padding(start = 18.dp)) }
-                    items(TOOLS.filter { it.cat == cat }) { t ->
+                    items(TOOLS.filter { it.cat == cat && it.id != "licenses" }) { t ->
                         NavigationDrawerItem(label = { Text(stringResource(t.title)) }, icon = { Icon(t.icon, null, tint = Mtf.Accent) }, selected = false,
                             onClick = { scope.launch { drawer.close() }; nav.tool(t.id) }, modifier = Modifier.padding(horizontal = 10.dp),
                             colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent))
