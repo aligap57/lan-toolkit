@@ -39,8 +39,8 @@ class TerminalService : Service() {
     override fun onCreate() {
         super.onCreate()
         scope.launch {
-            TerminalSessions.sessions.collect { l ->
-                val live = l.filter { it.connected.value }
+            KeptSessions.changes().collect {
+                val live = KeptSessions.live()
                 if (foreground) {
                     if (live.isEmpty()) stopSelf() else getSystemService(NotificationManager::class.java).notify(NID, notification(live))
                 }
@@ -51,9 +51,9 @@ class TerminalService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == A_DISCONNECT) {
             val id = intent.getIntExtra(EXTRA_ID, -1)
-            TerminalSessions.sessions.value.firstOrNull { it.id == id }?.close(applicationContext)
+            KeptSessions.live().firstOrNull { it.id == id }?.disconnect(applicationContext)
         }
-        val live = TerminalSessions.connected()
+        val live = KeptSessions.live()
         val n = notification(live)
         if (!foreground) {
             val ok = runCatching {
@@ -67,11 +67,11 @@ class TerminalService : Service() {
 
     override fun onDestroy() { scope.cancel(); super.onDestroy() }
 
-    private fun openIntent(s: TerminalSession?, code: Int) = PendingIntent.getActivity(this, code,
+    private fun openIntent(s: KeptSession?, code: Int) = PendingIntent.getActivity(this, code,
         Intent(this, MainActivity::class.java).putExtra("route", "tool/${s?.toolId ?: "telnet"}").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
-    private fun notification(live: List<TerminalSession>): Notification {
+    private fun notification(live: List<KeptSession>): Notification {
         if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CH, getString(R.string.term_channel), NotificationManager.IMPORTANCE_LOW))
         val first = live.firstOrNull()

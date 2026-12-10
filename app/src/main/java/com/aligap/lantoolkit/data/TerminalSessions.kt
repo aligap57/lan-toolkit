@@ -67,8 +67,62 @@ object TerminalSessions {
     @Synchronized fun ended(app: Context, s: TerminalSession) {
         s.connected.value = false
         sessions.value = sessions.value.toList() // notify observers
-        if (connected().isEmpty()) TerminalService.stop(app)
+        if (connected().isEmpty() && KeptSessions.others.value.isEmpty()) TerminalService.stop(app)
     }
 
     @Synchronized fun forget(s: TerminalSession) { sessions.value = sessions.value - s }
+}
+
+/** Any live connection kept alive by [TerminalService] (terminal sessions, VNC, MQTT). */
+interface KeptSession {
+    val id: Int
+    val label: String
+    val toolId: String
+    fun disconnect(app: Context)
+}
+
+/** Registry of non-terminal kept connections (VNC, MQTT) plus the terminal sessions. */
+object KeptSessions {
+    val others = MutableStateFlow<List<KeptSession>>(emptyList())
+    val ids = AtomicInteger(1000)
+    @Synchronized fun add(app: Context, s: KeptSession) { others.value = others.value.filter { it.toolId != s.toolId } + s; TerminalService.start(app) }
+    @Synchronized fun remove(app: Context, s: KeptSession) { others.value = others.value - s; if (live(app).isEmpty()) TerminalService.stop(app) }
+    fun live(app: Context? = null): List<KeptSession> = TerminalSessions.connected().map { KeptTerminal(it) } + others.value
+    /** Emits whenever any registry changes. */
+    fun changes() = kotlinx.coroutines.flow.combine(TerminalSessions.sessions, others) { _, _ -> }
+}
+
+class KeptTerminal(val s: TerminalSession) : KeptSession {
+    override val id get() = s.id
+    override val label get() = s.label
+    override val toolId get() = s.toolId
+    override fun disconnect(app: Context) = s.close(app)
+}
+
+/** A VNC connection that outlives its screen. */
+class VncSession(val host: String, val port: Int, val client: com.aligap.lantoolkit.net.VncClient) : KeptSession {
+    override val id = KeptSessions.ids.getAndIncrement()
+    override val label = "VNC $host:$port"
+    override val toolId = "vnc"
+    val frame = MutableStateFlow<android.graphics.Bitmap?>(null)
+    val connected = MutableStateFlow(true)
+    fun start(app: Context) {
+        Thread({
+            runCatching { client.loop { frame.value = it } }
+            if (connected.value) { connected.value = false; KeptSessions.remove(app, this) }
+        }, "vnc-$id").apply { isDaemon = true; start() }
+    }
+    override fun disconnect(app: Context) { connected.value = false; Thread { client.close() }.apply { isDaemon = true; start() }; KeptSessions.remove(app, this) }
+}
+
+/** An MQTT connection with its message log, outliving its screen. */
+class MqttSession(val host: String, val port: Int) : KeptSession {
+    override val id = KeptSessions.ids.getAndIncrement()
+    override val label = "MQTT $host:$port"
+    override val toolId = "mqtt"
+    val log = MutableStateFlow<List<String>>(emptyList())
+    val connected = MutableStateFlow(true)
+    lateinit var mqtt: com.aligap.lantoolkit.net.Mqtt
+    fun event(s: String) { log.value = (listOf(s) + log.value).take(300) }
+    override fun disconnect(app: Context) { connected.value = false; Thread { runCatching { mqtt.close() } }.apply { isDaemon = true; start() }; KeptSessions.remove(app, this) }
 }

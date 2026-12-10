@@ -29,16 +29,22 @@ fun MqttScreen(args: ToolArgs) {
     var payload by remember { mutableStateOf("hello") }
     var qos by remember { mutableStateOf(0) }
     var retain by remember { mutableStateOf(false) }
-    var client by remember { mutableStateOf<Mqtt?>(null) }
-    val log = remember { mutableStateListOf<String>() }
-    DisposableEffect(Unit) { onDispose { client?.let { c -> thread { c.close() } } } }
+    val ctx = LocalContext.current
+    val kept by com.aligap.lantoolkit.data.KeptSessions.others.collectAsState()
+    val ms = remember(kept) { kept.filterIsInstance<com.aligap.lantoolkit.data.MqttSession>().lastOrNull() }
+    val client = ms?.mqtt
+    val log = ms?.log?.collectAsState()?.value ?: emptyList()
     ToolScaffold(stringResource(R.string.t_mqtt), nav::back) {
         if (client == null) {
             Row { Field(host, { host = it }, "Broker", Modifier.weight(1f)); Gap(); Field(port, { port = it }, stringResource(R.string.port), Modifier.weight(0.4f), number = true) }
             SwitchRow("TLS (ssl://)", tls, { tls = it; port = if (it) "8883" else "1883" })
             Field(user, { user = it }, stringResource(R.string.username)); Field(pass, { pass = it }, stringResource(R.string.password), password = true)
             Field(clientId, { clientId = it }, "Client ID", placeholder = "auto")
-            ButtonRow { MetalButton(stringResource(R.string.connect), { t.run { client = Mqtt(host.trim(), port.toIntOrNull() ?: 1883, tls, clientId, user, pass) { log.add(0, it) } } }, icon = Icons.Filled.Link, enabled = !t.running && host.isNotBlank()) }
+            ButtonRow { MetalButton(stringResource(R.string.connect), { t.run {
+                val ns = com.aligap.lantoolkit.data.MqttSession(host.trim(), port.toIntOrNull() ?: 1883)
+                ns.mqtt = Mqtt(host.trim(), port.toIntOrNull() ?: 1883, tls, clientId, user, pass) { ns.event(it) }
+                com.aligap.lantoolkit.data.KeptSessions.add(ctx.applicationContext, ns)
+            } }, icon = Icons.Filled.Link, enabled = !t.running && host.isNotBlank()) }
         } else {
             val c = client!!
             MetalCard(Modifier.fillMaxWidth()) {
@@ -52,7 +58,7 @@ fun MqttScreen(args: ToolArgs) {
                 Text(stringResource(R.string.publish), color = Mtf.Accent)
                 Field(pubTopic, { pubTopic = it }, "Topic"); Field(payload, { payload = it }, "Payload", singleLine = false)
                 SwitchRow("Retain", retain, { retain = it })
-                ButtonRow { MetalButton(stringResource(R.string.publish), { t.run { c.publish(pubTopic, payload, qos, retain) } }, icon = Icons.Filled.Send); MetalOutlinedButton(stringResource(R.string.disconnect), { val cc = c; client = null; thread { cc.close() } }) }
+                ButtonRow { MetalButton(stringResource(R.string.publish), { t.run { c.publish(pubTopic, payload, qos, retain) } }, icon = Icons.Filled.Send); MetalOutlinedButton(stringResource(R.string.disconnect), { ms?.disconnect(ctx.applicationContext) }) }
             }
         }
         if (t.running) Progress(null)

@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import com.aligap.lantoolkit.data.TerminalSessions
+import com.aligap.lantoolkit.data.KeptSessions
+import com.aligap.lantoolkit.data.VncSession
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -183,14 +185,16 @@ fun VncScreen(args: ToolArgs) {
     var host by remember { mutableStateOf(args.host ?: "") }
     var port by remember { mutableStateOf(args.extra ?: "5900") }
     var pass by remember { mutableStateOf("") }
-    var client by remember { mutableStateOf<VncClient?>(null) }
-    var frame by remember { mutableStateOf<Bitmap?>(null) }
+    val ctx = LocalContext.current
+    val vncSessions by KeptSessions.others.collectAsState()
+    val vs = remember(vncSessions) { vncSessions.filterIsInstance<VncSession>().lastOrNull() }
+    val client = vs?.client
+    val frame = vs?.frame?.collectAsState()?.value
     var zoom by remember { mutableStateOf(1f) }
     var text by remember { mutableStateOf("") }
     var boxSize by remember { mutableStateOf(IntSize(1, 1)) }
-    DisposableEffect(Unit) { onDispose { client?.close() } }
-    ToolScaffold(client?.name?.ifBlank { null } ?: stringResource(R.string.t_vnc), nav::back, scroll = client == null,
-        actions = { if (client != null) IconButton({ client?.close(); client = null; frame = null }) { Icon(Icons.Filled.LinkOff, stringResource(R.string.disconnect)) } }) {
+        ToolScaffold(client?.name?.ifBlank { null } ?: stringResource(R.string.t_vnc), nav::back, scroll = client == null,
+        actions = { if (vs != null) IconButton({ vs.disconnect(ctx.applicationContext) }) { Icon(Icons.Filled.LinkOff, stringResource(R.string.disconnect)) } }) {
         val c = client
         if (c == null) {
             Row { Field(host, { host = it }, stringResource(R.string.host), Modifier.weight(1f)); Gap(); Field(port, { port = it }, stringResource(R.string.port), Modifier.weight(0.4f), number = true) }
@@ -198,8 +202,9 @@ fun VncScreen(args: ToolArgs) {
             ButtonRow {
                 MetalButton(stringResource(R.string.connect), {
                     t.run {
-                        val v = VncClient(host.trim(), port.toIntOrNull() ?: 5900, pass); v.connect(); client = v
-                        thread(isDaemon = true) { runCatching { v.loop { frame = it } }.onFailure { t.error = it.message }; client = null }
+                        val v = VncClient(host.trim(), port.toIntOrNull() ?: 5900, pass); v.connect()
+                        val ns = VncSession(host.trim(), port.toIntOrNull() ?: 5900, v)
+                        KeptSessions.add(ctx.applicationContext, ns); ns.start(ctx.applicationContext)
                     }
                 }, icon = Icons.Filled.Link, enabled = !t.running && host.isNotBlank())
             }
