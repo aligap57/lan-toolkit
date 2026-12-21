@@ -637,4 +637,5 @@
     <string name="term_disconnect_x">Disconnect %1$s</string>
     <string name="term_ended">Disconnected</string>
     <string name="term_new">New connection</string>
+    <string name="ip_location">Location</string>
 </resources>

@@ -161,6 +161,7 @@ object NetInfo {
                 out["Public IP"] = j.optString("query"); out["ISP"] = j.optString("isp"); out["Org"] = j.optString("org")
                 out["AS"] = j.optString("as"); out["Location"] = listOf(j.optString("city"), j.optString("regionName"), j.optString("country")).filter { it.isNotBlank() }.joinToString(", ")
                 out["Timezone"] = j.optString("timezone")
+                cityCountry(j.optString("city"), j.optString("country"))?.let { out["City"] = it }
             }
         }
         if (out.isEmpty()) runCatching { out["Public IP"] = httpGet("https://api.ipify.org").trim() }
@@ -168,6 +169,10 @@ object NetInfo {
         if (out.isEmpty()) out["Public IP"] = "unavailable"
         out
     }
+
+    /** "City, Country", just one of them, or null when neither is known. */
+    fun cityCountry(city: String?, country: String?): String? =
+        listOfNotNull(city?.trim()?.takeIf { it.isNotEmpty() }, country?.trim()?.takeIf { it.isNotEmpty() }).joinToString(", ").ifEmpty { null }
 
     fun httpGet(url: String, timeout: Int = 6000): String {
         val c = URL(url).openConnection() as java.net.HttpURLConnection

@@ -293,6 +293,7 @@ S = {
 "term_disconnect_x": ("Disconnect %1$s", "قطع %1$s"),
 "term_ended": ("Disconnected", "قطع شده"),
 "term_new": ("New connection", "اتصال جدید"),
+"ip_location": ("Location", "موقعیت"),
 }
 
 def esc(s):

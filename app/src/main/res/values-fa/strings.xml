@@ -637,4 +637,5 @@
     <string name="term_disconnect_x">قطع %1$s</string>
     <string name="term_ended">قطع شده</string>
     <string name="term_new">اتصال جدید</string>
+    <string name="ip_location">موقعیت</string>
 </resources>

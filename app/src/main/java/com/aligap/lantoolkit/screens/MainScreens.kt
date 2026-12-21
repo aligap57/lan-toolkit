@@ -103,6 +103,7 @@ fun HomeScreen() {
             KeyValue(stringResource(R.string.gateway), net.gateway)
             KeyValue("DNS", net.dns.joinToString(", ").ifBlank { null })
             KeyValue(stringResource(R.string.home_public_ip), pub?.get("Public IP") ?: "…")
+            pub?.get("City")?.let { KeyValue(stringResource(R.string.ip_location), it) }
             pub?.get("ISP")?.let { KeyValue("ISP", it) }
         }
         HomeDashboard(net, pub)
